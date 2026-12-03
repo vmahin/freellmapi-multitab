@@ -83,6 +83,7 @@
             android:background="@color/sidebar_background"
             app:itemIconTint="@color/nav_item_color"
             app:itemTextColor="@color/nav_item_color"
+            app:headerLayout="@layout/nav_header"
             app:menu="@menu/nav_menu" />
 
     </androidx.drawerlayout.widget.DrawerLayout>
