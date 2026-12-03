@@ -24,11 +24,25 @@ jobs:
           cache: 'gradle'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 36
-          build-tools-version: '35.0.0'
-          ndk-version: r26d
+        run: |
+          # Install Android SDK manually to avoid deprecated 'tools' package
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          mkdir -p "$SDK_ROOT"
+          cd "$SDK_ROOT"
+
+          # Download and extract cmdline-tools if not present
+          if [ ! -d "cmdline-tools/latest" ]; then
+            curl -sSLo cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+            unzip -q cmdline-tools.zip -d cmdline-tools-tmp
+            mkdir -p cmdline-tools/latest
+            mv cmdline-tools-tmp/cmdline-tools/* cmdline-tools/latest/
+            rm -rf cmdline-tools-tmp cmdline-tools.zip
+          fi
+
+          # Accept licenses and install required packages
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$PATH"
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools"
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
