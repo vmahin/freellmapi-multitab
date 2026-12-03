@@ -65,4 +65,4 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## License
 
-MIT — see [LICENSE](LICENSE).# CI trigger
+MIT — see [LICENSE](LICENSE).

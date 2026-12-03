@@ -32,7 +32,6 @@ jobs:
           api-level: 36
           build-tools-version: '35.0.0'
           ndk-version: r26d
-          cmdline-tools-version: 'latest'
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
@@ -50,7 +49,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
           body: |
-            Debug build from tag ${{ github.ref_name }}
+            Debug build from tag ${{ github_ref_name }}
           files: app/build/outputs/apk/debug/app-debug.apk
           draft: false
           prerelease: false
