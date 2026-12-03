@@ -1,0 +1,34 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration
+local.properties
+*.local.properties
+
+# Android Studio
+.idea/
+*.iml
+out/
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+
+# Signing
+*.jks
+*.keystore
+*.p12
+*.pfx
+
+# Native
+.cxx/
+
+# Captures
+captures/
+
+# OS
+.DS_Store
+Thumbs.db

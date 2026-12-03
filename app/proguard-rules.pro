@@ -1,0 +1,1 @@
+# Default ProGuard rules. Nothing special needed for a plain WebView app.

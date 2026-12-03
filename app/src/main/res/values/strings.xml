@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FreeLLM Multi</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_cloudcli">CloudCLI</string>
+    <string name="title_chat">Chat</string>
+    <string name="title_cloudcli">CloudCLI</string>
+    <string name="menu_desc">Open navigation drawer</string>
+    <string name="action_reload">Reload</string>
+</resources>
