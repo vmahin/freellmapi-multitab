@@ -31,6 +31,13 @@
     <color name="toolbar_shadow_color">#4D7AA2FF</color>
     <color name="toolbar_fill_blur">#CC121620</color>
     <color name="toolbar_fill_translucent">#80121620</color>
+    <!-- Drawer Panel -->
+    <color name="drawer_panel_bg">#D9141A2B</color>
+    <color name="drawer_glow_ring">#4D7AA2FF</color>
+    <color name="drawer_item_active_bg">#29FFFFFF</color>
+    <color name="drawer_item_border">#7AA2FF</color>
+    <color name="drawer_item_glow_shadow">#4D7AA2FF</color>
+    <color name="drawer_scrim_color">#99000000</color>
     <!-- Mesh Gradient Background -->
     <color name="mesh_base">#070A12</color>
     <color name="mesh_blue">#5A2F6BFF</color>

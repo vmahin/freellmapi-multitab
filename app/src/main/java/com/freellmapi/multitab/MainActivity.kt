@@ -27,9 +27,11 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
@@ -42,8 +44,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -59,7 +63,8 @@ import androidx.core.view.GravityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.isVisible
 import androidx.drawerlayout.widget.DrawerLayout
-import com.google.android.material.navigation.NavigationView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.textfield.TextInputEditText
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,7 +86,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var root: View
     private lateinit var drawerLayout: DrawerLayout
-    private lateinit var navigationView: NavigationView
+    private lateinit var drawerPanel: View
+    private lateinit var drawerRecyclerView: RecyclerView
+    private lateinit var btnAddTab: Button
     private lateinit var floatingToolbarContainer: FrameLayout
     private lateinit var toolbarBackdrop: View
     private lateinit var toolbarContent: LinearLayout
@@ -91,6 +98,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toolbarProgressLine: View
     private lateinit var drawerToggle: ActionBarDrawerToggle
     private lateinit var webContainer: FrameLayout
+    private lateinit var mainContentView: View
 
     private lateinit var tabManager: TabManager
     private val tabs = mutableListOf<Tab>()
@@ -118,7 +126,9 @@ class MainActivity : AppCompatActivity() {
 
         root = findViewById(R.id.root)
         drawerLayout = findViewById(R.id.drawerLayout)
-        navigationView = findViewById(R.id.navigationView)
+        drawerPanel = findViewById(R.id.drawer_panel)
+        drawerRecyclerView = findViewById(R.id.drawer_recycler)
+        btnAddTab = findViewById(R.id.btn_add_tab)
         floatingToolbarContainer = findViewById(R.id.floating_toolbar_container)
         toolbarBackdrop = findViewById(R.id.toolbar_backdrop)
         toolbarContent = findViewById(R.id.toolbar_content)
@@ -127,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         toolbarTitle = findViewById(R.id.toolbar_title)
         toolbarProgressLine = findViewById(R.id.toolbar_progress_line)
         webContainer = findViewById(R.id.webContainer)
+        mainContentView = findViewById(R.id.main_content) ?: findViewById(R.id.root)
 
         setUpDrawer()
         setUpBackHandling()
@@ -134,9 +145,8 @@ class MainActivity : AppCompatActivity() {
         setupToolbarBlur()
         setUpToolbarButtons()
 
-        refreshTabsMenu()
-
-        navigationView.addHeaderView(layoutInflater.inflate(R.layout.drawer_footer, null))
+        // Remove old NavigationView footer (no longer needed)
+        // Drawer items are now handled by RecyclerView
 
         val lastTabId = savedInstanceState?.getString(KEY_CURRENT_TAB_ID) ?: tabManager.getLastActiveTabId()
         val initialTabId = if (tabs.any { it.id == lastTabId }) lastTabId!! else tabs.first().id
@@ -149,75 +159,142 @@ class MainActivity : AppCompatActivity() {
         drawerLayout.addDrawerListener(drawerToggle)
         drawerToggle.syncState()
 
-        // Drawer scrim: 60% black dim when drawer opens
+        // Set up RecyclerView for drawer items
+        drawerRecyclerView.layoutManager = LinearLayoutManager(this)
+        drawerAdapter = DrawerAdapter()
+        drawerRecyclerView.adapter = drawerAdapter
+
+        // "Add URL" button click
+        btnAddTab.setOnClickListener { showAddTabDialog() }
+
+        // Drawer listener for blur animation and staggered item animation
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
-                // Scrim is handled by DrawerLayout automatically when drawerElevation > 0
+                // Animate blur on main content (API 31+)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val blurRadius = slideOffset * 20f
+                    if (blurRadius > 0) {
+                        val blurEffect = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
+                        mainContentView.setRenderEffect(blurEffect)
+                    } else {
+                        mainContentView.setRenderEffect(null)
+                    }
+                }
+                // Scrim is handled by DrawerLayout automatically for API < 31
             }
-            override fun onDrawerOpened(drawerView: View) {}
-            override fun onDrawerClosed(drawerView: View) {}
+
+            override fun onDrawerOpened(drawerView: View) {
+                animateDrawerItemsIn()
+            }
+
+            override fun onDrawerClosed(drawerView: View) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    mainContentView.setRenderEffect(null)
+                }
+            }
+
             override fun onDrawerStateChanged(newState: Int) {}
         })
         drawerLayout.setScrimColor(Color.parseColor("#99000000")) // 60% black
-
-        // Ensure NavigationView draws above WebView
-        navigationView.elevation = 16f
-        navigationView.translationZ = 16f
-
-        navigationView.setNavigationItemSelectedListener { item ->
-            if (item.itemId == R.id.nav_add_tab) {
-                showAddTabDialog()
-            } else {
-                val tab = tabs.getOrNull(item.itemId)
-                if (tab != null) showTab(tab.id)
-            }
-            drawerLayout.closeDrawers()
-            true
-        }
     }
 
     private fun refreshTabsMenu() {
-        val menu = navigationView.menu
-        menu.removeGroup(R.id.tabs_group)
-        tabs.forEachIndexed { i, tab ->
-            menu.add(R.id.tabs_group, i, i, "${tab.emoji ?: ""} ${tab.name}".trim()).apply {
-                isCheckable = true
-                val iconRes = when {
-                    tab.emoji != null -> getTabIconResource(tab.emoji)
-                    else -> R.drawable.ic_tab
-                }
-                setIcon(iconRes)
-            }
-        }
-
-        // Long-press detection on sidebar items
-        for (i in 0 until navigationView.childCount) {
-            val child = navigationView.getChildAt(i)
-            if (child is androidx.recyclerview.widget.RecyclerView) {
-                child.setOnHierarchyChangeListener(object : android.view.ViewGroup.OnHierarchyChangeListener {
-                    override fun onChildViewAdded(parent: View?, childView: View?) {
-                        childView?.setOnLongClickListener {
-                            // Find which tab this view belongs to by checking text content in its views
-                            val views = mutableListOf<View>()
-                            findViewsWithText(childView, views)
-                            val text = views.firstOrNull()?.let { (it as? android.widget.TextView)?.text?.toString() } ?: ""
-                            val tabIndex = tabs.indexOfFirst { "${it.emoji ?: ""} ${it.name}".trim() == text }
-                            if (tabIndex != -1) {
-                                showTabOptions(tabs[tabIndex].id)
-                                true
-                            } else false
-                        }
-                    }
-                    override fun onChildViewRemoved(parent: View?, childView: View?) {}
-                })
-            }
-        }
+        drawerAdapter.updateTabs()
     }
 
     private fun findViewsWithText(v: View, result: MutableList<View>) {
         if (v is android.widget.TextView && v.text.isNotEmpty()) result.add(v)
         if (v is android.view.ViewGroup) {
             for (i in 0 until v.childCount) findViewsWithText(v.getChildAt(i), result)
+        }
+    }
+
+    // Drawer Adapter for RecyclerView
+    private lateinit var drawerAdapter: DrawerAdapter
+
+    // Item types for adapter (defined outside inner class)
+    private sealed class DrawerItem {
+        data class TabItem(val index: Int) : DrawerItem()
+        object AddUrl : DrawerItem()
+    }
+
+    private inner class DrawerAdapter : RecyclerView.Adapter<DrawerAdapter.ViewHolder>() {
+
+        private val items: MutableList<DrawerItem> = mutableListOf()
+
+        fun updateTabs() {
+            items.clear()
+            tabs.forEachIndexed { index, _ -> items.add(DrawerItem.TabItem(index)) }
+            items.add(DrawerItem.AddUrl)
+            notifyDataSetChanged()
+        }
+
+        override fun getItemViewType(position: Int): Int {
+            return when (items[position]) {
+                is DrawerItem.TabItem -> 0
+                DrawerItem.AddUrl -> 1
+            }
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+            return if (viewType == 0) {
+                ViewHolder(layoutInflater.inflate(R.layout.drawer_item, parent, false))
+            } else {
+                ViewHolder(layoutInflater.inflate(R.layout.drawer_item, parent, false).also {
+                    // Configure as Add URL button
+                    (it.findViewById<ImageView>(R.id.item_icon)).setImageResource(R.drawable.ic_tab_plus)
+                    it.findViewById<TextView>(R.id.item_title).text = "Add URL"
+                    it.setBackgroundResource(R.drawable.drawer_add_button_bg)
+                })
+            }
+        }
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            when (items[position]) {
+                is DrawerItem.TabItem -> {
+                    val index = (items[position] as DrawerItem.TabItem).index
+                    val tab = tabs[index]
+                    holder.bindTab(tab, index == tabs.indexOfFirst { it.id == currentTabId })
+                }
+                DrawerItem.AddUrl -> {
+                    // Already configured in onCreateViewHolder
+                }
+            }
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            private val icon: ImageView = view.findViewById(R.id.item_icon)
+            private val title: TextView = view.findViewById(R.id.item_title)
+            private val check: ImageView = view.findViewById(R.id.item_check)
+
+            fun bindTab(tab: Tab, isActive: Boolean) {
+                title.text = "${tab.emoji ?: ""} ${tab.name}".trim()
+                if (tab.emoji != null) {
+                    icon.visibility = View.GONE
+                } else {
+                    icon.visibility = View.VISIBLE
+                    icon.setImageResource(when (tab.emoji) {
+                        "💬" -> R.drawable.ic_chat
+                        "💻" -> R.drawable.ic_cloudcli
+                        else -> R.drawable.ic_tab
+                    })
+                    icon.setColorFilter(if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent) else ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                }
+                check.visibility = if (isActive) View.VISIBLE else View.GONE
+                title.setTypeface(title.typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                title.setTextColor(if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent) else ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                itemView.setBackgroundResource(if (isActive) R.drawable.drawer_item_active else R.drawable.drawer_item_default)
+
+                itemView.setOnClickListener {
+                    val index = tabs.indexOfFirst { it.id == tab.id }
+                    if (index != -1) {
+                        showTab(tab.id)
+                        drawerLayout.closeDrawers()
+                    }
+                }
+            }
         }
     }
 
@@ -260,6 +337,25 @@ class MainActivity : AppCompatActivity() {
         val blurRenderEffect = RenderEffect.createBlurEffect(24f, 24f, Shader.TileMode.CLAMP)
         toolbarBackdrop.setRenderEffect(blurRenderEffect)
         // Container background stays translucent to show blur through
+    }
+
+    private fun animateDrawerItemsIn() {
+        drawerRecyclerView.layoutManager?.let { lm ->
+            for (i in 0 until drawerAdapter.itemCount) {
+                val vh = drawerRecyclerView.findViewHolderForAdapterPosition(i)
+                vh?.itemView?.let { view ->
+                    view.alpha = 0f
+                    view.translationX = -50f
+                    view.animate()
+                        .alpha(1f)
+                        .translationX(0f)
+                        .setDuration(300)
+                        .setStartDelay(i * 40L)
+                        .setInterpolator(AccelerateDecelerateInterpolator())
+                        .start()
+                }
+            }
+        }
     }
 
     private fun reloadCurrentTab() {
@@ -327,7 +423,8 @@ class MainActivity : AppCompatActivity() {
             }.start()
         }
 
-        navigationView.setCheckedItem(index)
+        // Update drawer adapter to reflect active tab
+        drawerAdapter.updateTabs()
     }
 
     private fun showAddTabDialog() {
@@ -718,7 +815,7 @@ class MainActivity : AppCompatActivity() {
                 val activeWv = webViews[currentTabId]
                 when {
                     activeWv?.canGoBack() == true -> activeWv.goBack()
-                    drawerLayout.isDrawerOpen(navigationView) -> drawerLayout.closeDrawers()
+                    drawerLayout.isDrawerOpen(drawerPanel) -> drawerLayout.closeDrawers()
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
                 }
             }

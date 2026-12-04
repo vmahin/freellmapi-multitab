@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Default state: transparent with ripple -->
+    <item>
+        <ripple android:color="@color/glass_highlight" />
+    </item>
+</selector>

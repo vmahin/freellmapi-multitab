@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Glow ring: accent_glow, larger radius -->
+    <item android:top="-4dp" android:left="-4dp" android:right="-4dp" android:bottom="-4dp">
+        <shape android:shape="oval">
+            <solid android:color="@color/drawer_glow_ring" />
+        </shape>
+    </item>
+    <!-- Glass circle base -->
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/drawer_panel_bg" />
+        </shape>
+    </item>
+    <!-- Gradient stroke -->
+    <item>
+        <shape android:shape="oval">
+            <stroke android:width="1dp" />
+            <gradient
+                android:type="linear"
+                android:startColor="@color/glass_border_top"
+                android:endColor="@color/glass_border_bottom"
+                android:angle="270" />
+        </shape>
+    </item>
+    <!-- Top inner highlight -->
+    <item
+        android:top="1dp"
+        android:bottom="100dp"
+        android:left="1dp"
+        android:right="1dp">
+        <shape android:shape="oval">
+            <gradient
+                android:type="linear"
+                android:startColor="@color/glass_highlight"
+                android:endColor="@android:color/transparent"
+                android:angle="270" />
+        </shape>
+    </item>
+</layer-list>
