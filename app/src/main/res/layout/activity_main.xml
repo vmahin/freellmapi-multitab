@@ -24,7 +24,6 @@
 
             <!-- Floating Toolbar -->
             <include
-                android:id="@+id/floating_toolbar"
                 layout="@layout/toolbar_floating"
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
@@ -40,7 +39,7 @@
                 android:layout_marginTop="12dp"
                 android:background="@drawable/webcontainer_bg"
                 android:clipToOutline="true"
-                app:layout_constraintTop_toBottomOf="@id/floating_toolbar"
+                app:layout_constraintTop_toBottomOf="@id/floating_toolbar_container"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintEnd_toEndOf="parent" />
