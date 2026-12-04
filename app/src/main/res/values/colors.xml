@@ -27,6 +27,10 @@
     <!-- Accent & Glow -->
     <color name="accent">#7AA2FF</color>
     <color name="accent_glow">#4D7AA2FF</color>
+    <!-- Toolbar Floating -->
+    <color name="toolbar_shadow_color">#4D7AA2FF</color>
+    <color name="toolbar_fill_blur">#CC121620</color>
+    <color name="toolbar_fill_translucent">#80121620</color>
     <!-- Mesh Gradient Background -->
     <color name="mesh_base">#070A12</color>
     <color name="mesh_blue">#5A2F6BFF</color>

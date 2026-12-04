@@ -14,6 +14,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +25,7 @@ import android.util.Base64
 import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowInsets
@@ -40,8 +43,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,8 +54,8 @@ import androidx.annotation.RequiresApi
 import android.graphics.drawable.Drawable
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.Toolbar
 import androidx.core.content.ContextCompat
+import androidx.core.view.GravityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.isVisible
 import androidx.drawerlayout.widget.DrawerLayout
@@ -77,8 +82,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: View
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var navigationView: NavigationView
-    private lateinit var toolbar: Toolbar
-    private lateinit var progressBarToolbar: ProgressBar
+    private lateinit var floatingToolbarContainer: FrameLayout
+    private lateinit var toolbarBackdrop: View
+    private lateinit var toolbarContent: LinearLayout
+    private lateinit var btnHamburger: ImageButton
+    private lateinit var btnReload: ImageButton
+    private lateinit var toolbarTitle: TextView
+    private lateinit var toolbarProgressLine: View
     private lateinit var drawerToggle: ActionBarDrawerToggle
     private lateinit var webContainer: FrameLayout
 
@@ -109,13 +119,20 @@ class MainActivity : AppCompatActivity() {
         root = findViewById(R.id.root)
         drawerLayout = findViewById(R.id.drawerLayout)
         navigationView = findViewById(R.id.navigationView)
-        toolbar = findViewById(R.id.toolbar)
-        progressBarToolbar = findViewById(R.id.progressBarToolbar)
+        floatingToolbarContainer = findViewById(R.id.floating_toolbar_container)
+        toolbarBackdrop = findViewById(R.id.toolbar_backdrop)
+        toolbarContent = findViewById(R.id.toolbar_content)
+        btnHamburger = findViewById(R.id.btn_hamburger)
+        btnReload = findViewById(R.id.btn_reload)
+        toolbarTitle = findViewById(R.id.toolbar_title)
+        toolbarProgressLine = findViewById(R.id.toolbar_progress_line)
         webContainer = findViewById(R.id.webContainer)
 
         setUpDrawer()
         setUpBackHandling()
         applyInsetsFallback()
+        setupToolbarBlur()
+        setUpToolbarButtons()
 
         refreshTabsMenu()
 
@@ -127,8 +144,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setUpDrawer() {
-        setSupportActionBar(toolbar)
-        drawerToggle = ActionBarDrawerToggle(this, drawerLayout, toolbar, R.string.menu_desc, R.string.menu_desc)
+        // No Toolbar - using custom floating toolbar instead
+        drawerToggle = ActionBarDrawerToggle(this, drawerLayout, R.string.menu_desc, R.string.menu_desc)
         drawerLayout.addDrawerListener(drawerToggle)
         drawerToggle.syncState()
 
@@ -136,7 +153,6 @@ class MainActivity : AppCompatActivity() {
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
                 // Scrim is handled by DrawerLayout automatically when drawerElevation > 0
-                // We just ensure the scrim color is set
             }
             override fun onDrawerOpened(drawerView: View) {}
             override fun onDrawerClosed(drawerView: View) {}
@@ -205,6 +221,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setUpToolbarButtons() {
+        // Hamburger button opens drawer
+        btnHamburger.setOnClickListener { drawerLayout.openDrawer(GravityCompat.START) }
+
+        // Reload button reloads current tab
+        btnReload.setOnClickListener { reloadCurrentTab() }
+
+        // Press animation (0.92 scale) for both buttons
+        val pressAnim = { view: View ->
+            view.setOnTouchListener { v, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(50).start()
+                        false
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                        false
+                    }
+                    else -> false
+                }
+            }
+        }
+        pressAnim(btnHamburger)
+        pressAnim(btnReload)
+    }
+
+    private fun setupToolbarBlur() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            // Fallback for API < 31: use opaque fill
+            floatingToolbarContainer.background = ContextCompat.getDrawable(this, R.drawable.toolbar_pill_floating_fallback)
+            toolbarBackdrop.visibility = View.GONE
+            return
+        }
+
+        // API 31+: Apply real blur to backdrop view
+        val blurRenderEffect = RenderEffect.createBlurEffect(24f, 24f, Shader.TileMode.CLAMP)
+        toolbarBackdrop.setRenderEffect(blurRenderEffect)
+        // Container background stays translucent to show blur through
+    }
+
+    private fun reloadCurrentTab() {
+        if (errorShown[currentTabId] == true) loadFresh(currentTabId)
+        else webViews[currentTabId]?.reload()
+    }
+
     private fun getOrCreateWebView(tabId: String): WebView {
         return webViews[tabId] ?: run {
             val tab = tabs.find { it.id == tabId } ?: throw IllegalStateException("Tab not found")
@@ -250,11 +312,22 @@ class MainActivity : AppCompatActivity() {
         val activeWv = getOrCreateWebView(tabId)
         activeWv.isVisible = true
 
-        progressBarToolbar.isVisible = (activeWv.progress < 100)
-        progressBarToolbar.progress = activeWv.progress
+        // Update floating toolbar title with emoji
+        val tab = tabs[index]
+        toolbarTitle.text = "${tab.emoji ?: ""} ${tab.name}".trim()
+
+        // Update progress line
+        val progress = activeWv.progress
+        if (progress < 100) {
+            toolbarProgressLine.visibility = View.VISIBLE
+            toolbarProgressLine.animate().scaleX(progress / 100f).setDuration(100).start()
+        } else {
+            toolbarProgressLine.animate().scaleX(0f).setDuration(200).withEndAction {
+                toolbarProgressLine.visibility = View.GONE
+            }.start()
+        }
 
         navigationView.setCheckedItem(index)
-        supportActionBar?.title = tabs[index].name
     }
 
     private fun showAddTabDialog() {
@@ -457,13 +530,20 @@ class MainActivity : AppCompatActivity() {
             val id = getTabId()
             if (u != null && !u.startsWith("data:") && !u.startsWith("blob:")) errorShown[id] = false
             progressBars[id]?.isVisible = true
-            if (id == currentTabId) progressBarToolbar.isVisible = true
+            if (id == currentTabId) {
+                toolbarProgressLine.visibility = View.VISIBLE
+                toolbarProgressLine.animate().scaleX(0f).setDuration(0).start()
+            }
         }
 
         override fun onPageFinished(v: WebView?, u: String?) {
             val id = getTabId()
             progressBars[id]?.isVisible = false
-            if (id == currentTabId) progressBarToolbar.isVisible = false
+            if (id == currentTabId) {
+                toolbarProgressLine.animate().scaleX(1f).setDuration(200).withEndAction {
+                    toolbarProgressLine.visibility = View.GONE
+                }.start()
+            }
         }
 
         override fun onReceivedError(v: WebView?, r: WebResourceRequest?, e: WebResourceError?) {
@@ -480,8 +560,8 @@ class MainActivity : AppCompatActivity() {
             val id = webViews.entries.find { it.value === wv }?.key
             progressBars[id]?.isVisible = p < 100
             if (id == currentTabId) {
-                progressBarToolbar.isVisible = p < 100
-                progressBarToolbar.progress = p
+                toolbarProgressLine.visibility = View.VISIBLE
+                toolbarProgressLine.animate().scaleX(p / 100f).setDuration(50).start()
             }
         }
 
@@ -506,7 +586,11 @@ class MainActivity : AppCompatActivity() {
         val tab = tabs.find { it.id == id } ?: return
         errorShown[id] = true
         progressBars[id]?.isVisible = false
-        if (id == currentTabId) progressBarToolbar.isVisible = false
+        if (id == currentTabId) {
+            toolbarProgressLine.animate().scaleX(0f).setDuration(200).withEndAction {
+                toolbarProgressLine.visibility = View.GONE
+            }.start()
+        }
         val html = """
             <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
             <style>body { font-family: sans-serif; text-align: center; padding: 56px 24px; color: #F5F5F5; background: #080808; }

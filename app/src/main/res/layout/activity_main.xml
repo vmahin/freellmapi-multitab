@@ -18,33 +18,34 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <LinearLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical">
+            android:layout_height="match_parent">
 
-            <androidx.appcompat.widget.Toolbar
-                android:id="@+id/toolbar"
+            <!-- Floating Toolbar -->
+            <include
+                android:id="@+id/floating_toolbar"
+                layout="@layout/toolbar_floating"
                 android:layout_width="match_parent"
-                android:layout_height="?attr/actionBarSize"
-                android:background="@drawable/toolbar_glass"
-                android:theme="@style/ThemeOverlay.M3.Dark.ActionBar"
-                app:titleTextAppearance="@style/TextAppearance.MaterialComponents.Subtitle1"
-                app:titleTextColor="@color/on_surface" />
+                android:layout_height="56dp"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
 
-            <ProgressBar
-                android:id="@+id/progressBarToolbar"
-                android:layout_width="match_parent"
-                android:layout_height="3dp"
-                style="@style/ThemeOverlay.M3.Dark.AccentProgress" />
-
+            <!-- WebView Container - below floating toolbar with rounded top corners -->
             <FrameLayout
                 android:id="@+id/webContainer"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1" />
+                android:layout_marginTop="12dp"
+                android:background="@drawable/webcontainer_bg"
+                android:clipToOutline="true"
+                app:layout_constraintTop_toBottomOf="@id/floating_toolbar"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
 
-        </LinearLayout>
+        </androidx.constraintlayout.widget.ConstraintLayout>
 
         <com.google.android.material.navigation.NavigationView
             android:id="@+id/navigationView"

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floating_toolbar_container"
+    android:layout_width="match_parent"
+    android:layout_height="56dp"
+    android:layout_marginStart="12dp"
+    android:layout_marginEnd="12dp"
+    android:layout_marginTop="8dp"
+    android:background="@drawable/toolbar_pill_floating"
+    android:elevation="6dp"
+    android:outlineAmbientShadowColor="@color/toolbar_shadow_color"
+    android:outlineSpotShadowColor="@color/toolbar_shadow_color">
+
+    <!-- Backdrop for blur (API 31+) - same size as container, behind content -->
+    <View
+        android:id="@+id/toolbar_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/toolbar_fill_translucent" />
+
+    <!-- Toolbar content -->
+    <LinearLayout
+        android:id="@+id/toolbar_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp">
+
+        <!-- Hamburger button -->
+        <ImageButton
+            android:id="@+id/btn_hamburger"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/glass_circle_button"
+            android:src="@drawable/ic_menu"
+            android:contentDescription="@string/menu_desc"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:foreground="?attr/selectableItemBackgroundBorderless" />
+
+        <!-- Title with emoji -->
+        <TextView
+            android:id="@+id/toolbar_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:gravity="center"
+            android:text="@string/app_name"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp"
+            android:fontFamily="sans-serif-medium"
+            android:ellipsize="end"
+            android:maxLines="1" />
+
+        <!-- Reload button -->
+        <ImageButton
+            android:id="@+id/btn_reload"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/glass_circle_button"
+            android:src="@drawable/ic_reload"
+            android:contentDescription="@string/action_reload"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:foreground="?attr/selectableItemBackgroundBorderless" />
+
+    </LinearLayout>
+
+    <!-- Progress line at bottom of pill -->
+    <View
+        android:id="@+id/toolbar_progress_line"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="2dp"
+        android:background="@drawable/toolbar_progress_line"
+        android:scaleX="0"
+        android:visibility="gone" />
+
+</FrameLayout>
