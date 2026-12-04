@@ -52,6 +52,7 @@
             android:layout_height="match_parent"
             android:layout_gravity="start"
             android:background="@drawable/glass_surface"
+            android:elevation="16dp"
             app:itemIconTint="@color/nav_item_color"
             app:itemTextColor="@color/nav_item_color"
             app:headerLayout="@layout/nav_header"

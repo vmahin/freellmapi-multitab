@@ -12,11 +12,8 @@ import android.content.IntentFilter
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
 import android.graphics.Color
 import android.graphics.Insets
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -119,7 +116,6 @@ class MainActivity : AppCompatActivity() {
         setUpDrawer()
         setUpBackHandling()
         applyInsetsFallback()
-        setupGlassBlur()
 
         refreshTabsMenu()
 
@@ -135,6 +131,22 @@ class MainActivity : AppCompatActivity() {
         drawerToggle = ActionBarDrawerToggle(this, drawerLayout, toolbar, R.string.menu_desc, R.string.menu_desc)
         drawerLayout.addDrawerListener(drawerToggle)
         drawerToggle.syncState()
+
+        // Drawer scrim: 60% black dim when drawer opens
+        drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
+            override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
+                // Scrim is handled by DrawerLayout automatically when drawerElevation > 0
+                // We just ensure the scrim color is set
+            }
+            override fun onDrawerOpened(drawerView: View) {}
+            override fun onDrawerClosed(drawerView: View) {}
+            override fun onDrawerStateChanged(newState: Int) {}
+        })
+        drawerLayout.setScrimColor(Color.parseColor("#99000000")) // 60% black
+
+        // Ensure NavigationView draws above WebView
+        navigationView.elevation = 16f
+        navigationView.translationZ = 16f
 
         navigationView.setNavigationItemSelectedListener { item ->
             if (item.itemId == R.id.nav_add_tab) {
@@ -401,15 +413,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.requestApplyInsets()
-    }
-
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun setupGlassBlur() {
-        val blurRenderEffect = RenderEffect.createBlurEffect(20f, 20f, Shader.TileMode.CLAMP)
-
-        // Max 2 blurred surfaces: Toolbar + NavigationView (drawer)
-        toolbar.setRenderEffect(blurRenderEffect)
-        navigationView.setRenderEffect(blurRenderEffect)
     }
 
     private fun onImeChanged(visible: Boolean) {

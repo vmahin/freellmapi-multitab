@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Original gradient -->
+    <!-- Base gradient background -->
     <item>
         <shape android:shape="rectangle">
             <gradient
@@ -10,16 +10,33 @@
                 android:angle="90" />
         </shape>
     </item>
-    <!-- Glass overlay -->
+    <!-- Glass fill: mostly opaque #D9141A2B (85% opacity) -->
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/glass_surface" />
+            <solid android:color="#D9141A2B" />
         </shape>
     </item>
-    <!-- Bottom border -->
-    <item android:gravity="bottom" android:height="1dp">
+    <!-- Gradient stroke: 1dp, #66FFFFFF at top to #0DFFFFFF at bottom -->
+    <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/glass_border" />
+            <stroke android:width="1dp" />
+            <gradient
+                android:type="linear"
+                android:startColor="#66FFFFFF"
+                android:endColor="#0DFFFFFF"
+                android:angle="270" />
+        </shape>
+    </item>
+    <!-- Top inner highlight -->
+    <item
+        android:top="1dp"
+        android:bottom="200dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:startColor="#33FFFFFF"
+                android:endColor="@android:color/transparent"
+                android:angle="270" />
         </shape>
     </item>
 </layer-list>
