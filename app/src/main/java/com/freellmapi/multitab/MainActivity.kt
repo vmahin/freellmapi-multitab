@@ -33,6 +33,8 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.AnimationUtils
+import android.view.Choreographer
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
@@ -57,6 +59,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import android.graphics.drawable.Drawable
+import android.provider.Settings
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -72,6 +75,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
+import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
 
@@ -83,6 +87,57 @@ class MainActivity : AppCompatActivity() {
         const val PERMISSION_WRITE_STORAGE = 2001
         const val JS_BRIDGE = "AndroidSaver"
         const val KEY_CURRENT_TAB_ID = "current_tab_id"
+    }
+
+    private fun isAnimationsEnabled(): Boolean {
+        return Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    }
+
+    // Adaptive blur state
+    private var currentBlurRadius = 20f
+    private var blurDrops = 0
+    private var lastFrameTime = 0L
+    private var isMonitoringFrames = false
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (lastFrameTime > 0) {
+                val frameTimeMs = (frameTimeNanos - lastFrameTime) / 1_000_000
+                if (frameTimeMs > 16) {
+                    blurDrops++
+                } else {
+                    blurDrops = max(0, blurDrops - 1)
+                }
+            }
+            lastFrameTime = frameTimeNanos
+
+            // Check if we should adjust blur
+            if (isMonitoringFrames && blurDrops > 3) {
+                adjustBlurRadius()
+            }
+
+            if (isMonitoringFrames) {
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+    }
+
+    private fun adjustBlurRadius() {
+        blurDrops = 0 // Reset counter
+        if (currentBlurRadius > 12f) {
+            currentBlurRadius = 12f
+        } else if (currentBlurRadius > 0f) {
+            currentBlurRadius = 0f
+        }
+        // Update blur immediately if drawer is open
+        if (drawerLayout.isDrawerOpen(drawerPanel)) {
+            val blurRadius = currentBlurRadius
+            if (blurRadius > 0) {
+                val blurEffect = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
+                mainContentView.setRenderEffect(blurEffect)
+            } else {
+                mainContentView.setRenderEffect(null)
+            }
+        }
     }
 
     private lateinit var root: View
@@ -140,6 +195,12 @@ class MainActivity : AppCompatActivity() {
         webContainer = findViewById(R.id.webContainer)
         mainContentView = findViewById(R.id.main_content) ?: findViewById(R.id.root)
 
+        // Start splash logo fade-in animation
+        findViewById<ImageView>(R.id.splash_logo)?.let { logo ->
+            val fadeIn = AnimationUtils.loadAnimation(this, R.anim.fade_in)
+            logo.startAnimation(fadeIn)
+        }
+
         setUpDrawer()
         setUpBackHandling()
         applyInsetsFallback()
@@ -173,10 +234,18 @@ class MainActivity : AppCompatActivity() {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
                 // Animate blur on main content (API 31+)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val blurRadius = slideOffset * 20f
+                    val blurRadius = slideOffset * currentBlurRadius
                     if (blurRadius > 0) {
                         val blurEffect = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
                         mainContentView.setRenderEffect(blurEffect)
+
+                        // Start frame monitoring when drawer starts opening
+                        if (!isMonitoringFrames && blurRadius > 0) {
+                            isMonitoringFrames = true
+                            blurDrops = 0
+                            lastFrameTime = 0
+                            Choreographer.getInstance().postFrameCallback(frameCallback)
+                        }
                     } else {
                         mainContentView.setRenderEffect(null)
                     }
@@ -192,6 +261,8 @@ class MainActivity : AppCompatActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     mainContentView.setRenderEffect(null)
                 }
+                // Stop frame monitoring
+                isMonitoringFrames = false
             }
 
             override fun onDrawerStateChanged(newState: Int) {}
@@ -269,6 +340,7 @@ class MainActivity : AppCompatActivity() {
             private val icon: ImageView = view.findViewById(R.id.item_icon)
             private val title: TextView = view.findViewById(R.id.item_title)
             private val check: ImageView = view.findViewById(R.id.item_check)
+            private val shimmer: ShimmerView = view.findViewById(R.id.item_shimmer)
 
             fun bindTab(tab: Tab, isActive: Boolean) {
                 title.text = "${tab.emoji ?: ""} ${tab.name}".trim()
@@ -287,6 +359,15 @@ class MainActivity : AppCompatActivity() {
                 title.setTypeface(title.typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 title.setTextColor(if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent) else ContextCompat.getColor(this@MainActivity, R.color.text_primary))
                 itemView.setBackgroundResource(if (isActive) R.drawable.drawer_item_active else R.drawable.drawer_item_default)
+
+                // Shimmer on active item (respect reduce animations)
+                if (isActive && isAnimationsEnabled()) {
+                    shimmer.visibility = View.VISIBLE
+                    shimmer.startShimmer()
+                } else {
+                    shimmer.visibility = View.GONE
+                    shimmer.stopShimmer()
+                }
 
                 itemView.setOnClickListener {
                     val index = tabs.indexOfFirst { it.id == tab.id }
@@ -341,19 +422,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun animateDrawerItemsIn() {
+        val animationsEnabled = isAnimationsEnabled()
+
         drawerRecyclerView.layoutManager?.let { lm ->
             for (i in 0 until drawerAdapter.itemCount) {
                 val vh = drawerRecyclerView.findViewHolderForAdapterPosition(i)
                 vh?.itemView?.let { view ->
-                    view.alpha = 0f
-                    view.translationX = -50f
-                    view.animate()
-                        .alpha(1f)
-                        .translationX(0f)
-                        .setDuration(300)
-                        .setStartDelay(i * 40L)
-                        .setInterpolator(AccelerateDecelerateInterpolator())
-                        .start()
+                    if (animationsEnabled) {
+                        view.alpha = 0f
+                        view.translationX = -50f
+                        view.animate()
+                            .alpha(1f)
+                            .translationX(0f)
+                            .setDuration(300)
+                            .setStartDelay(i * 40L)
+                            .setInterpolator(AccelerateDecelerateInterpolator())
+                            .start()
+                    } else {
+                        // Immediate show when animations disabled
+                        view.alpha = 1f
+                        view.translationX = 0f
+                    }
                 }
             }
         }
@@ -566,7 +655,8 @@ class MainActivity : AppCompatActivity() {
     private fun configureSystemBars() {
         try {
             val window = window
-            WindowCompat.setDecorFitsSystemWindows(window, true)
+            // Edge-to-edge: content draws behind system bars
+            WindowCompat.setDecorFitsSystemWindows(window, false)
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             @Suppress("DEPRECATION")

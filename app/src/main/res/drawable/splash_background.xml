@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Base mesh color -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/mesh_base" />
+        </shape>
+    </item>
+
+    <!-- Blue blob - top-left (~15%, ~15%), radius ~60% (use large fixed dp) -->
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:centerX="15%"
+                android:centerY="15%"
+                android:radius="300dp"
+                android:startColor="@color/mesh_blue"
+                android:endColor="@android:color/transparent"
+                android:gradientRadius="300dp" />
+        </shape>
+    </item>
+
+    <!-- Violet blob - bottom-right (~85%, ~85%), radius ~55% -->
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:centerX="85%"
+                android:centerY="85%"
+                android:radius="275dp"
+                android:startColor="@color/mesh_violet"
+                android:endColor="@android:color/transparent"
+                android:gradientRadius="275dp" />
+        </shape>
+    </item>
+
+    <!-- Cyan blob - center-right (~75%, ~50%), radius ~40% -->
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:centerX="75%"
+                android:centerY="50%"
+                android:radius="200dp"
+                android:startColor="@color/mesh_cyan"
+                android:endColor="@android:color/transparent"
+                android:gradientRadius="200dp" />
+        </shape>
+    </item>
+</layer-list>
