@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Soft shadow -->
+    <item android:top="2dp" android:left="1dp" android:right="1dp" android:bottom="-2dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/accent_glow" />
+            <corners android:radius="28dp" />
+        </shape>
+    </item>
+    <!-- Accent gradient fill -->
+    <item android:bottom="2dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:startColor="@color/accent"
+                android:endColor="@color/accent_glow"
+                android:angle="45" />
+            <corners android:radius="28dp" />
+        </shape>
+    </item>
+    <!-- Top inner highlight -->
+    <item
+        android:top="1dp"
+        android:bottom="200dp"
+        android:left="1dp"
+        android:right="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:startColor="#33FFFFFF"
+                android:endColor="@android:color/transparent"
+                android:angle="270" />
+            <corners
+                android:topLeftRadius="27dp"
+                android:topRightRadius="27dp"
+                android:bottomLeftRadius="0dp"
+                android:bottomRightRadius="0dp" />
+        </shape>
+    </item>
+</layer-list>

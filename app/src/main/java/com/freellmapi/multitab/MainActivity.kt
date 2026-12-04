@@ -23,6 +23,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -428,29 +429,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAddTabDialog() {
-        val view = layoutInflater.inflate(R.layout.dialog_tab_editor, null)
+        val dialog = GlassDialog(this, R.layout.dialog_tab_editor_glass)
+        val view = dialog.findViewById<View>(R.id.dialog_content)
         val nameInput = view.findViewById<TextInputEditText>(R.id.tabNameInput)
         val urlInput = view.findViewById<TextInputEditText>(R.id.tabUrlInput)
         val emojiInput = view.findViewById<TextInputEditText>(R.id.tabEmojiInput)
+        val btnConfirm = view.findViewById<Button>(R.id.btn_confirm)
+        val btnCancel = view.findViewById<Button>(R.id.btn_cancel)
 
-        AlertDialog.Builder(this)
-            .setView(view)
-            .setPositiveButton("Add") { _, _ ->
-                val name = nameInput.text?.toString()?.trim() ?: ""
-                var url = urlInput.text?.toString()?.trim() ?: ""
-                if (name.isNotEmpty() && url.isNotEmpty()) {
-                    url = normalizeUrl(url)
-                    if (tabs.none { it.url == url }) {
-                        val newTab = Tab(name = name, url = url, emoji = emojiInput.text?.toString()?.trim())
-                        tabs.add(newTab)
-                        tabManager.saveTabs(tabs)
-                        refreshTabsMenu()
-                        showTab(newTab.id)
-                    } else toast("Duplicate URL")
-                }
+        btnConfirm.setOnClickListener {
+            val name = nameInput.text?.toString()?.trim() ?: ""
+            var url = urlInput.text?.toString()?.trim() ?: ""
+            if (name.isNotEmpty() && url.isNotEmpty()) {
+                url = normalizeUrl(url)
+                if (tabs.none { it.url == url }) {
+                    val newTab = Tab(name = name, url = url, emoji = emojiInput.text?.toString()?.trim())
+                    tabs.add(newTab)
+                    tabManager.saveTabs(tabs)
+                    refreshTabsMenu()
+                    showTab(newTab.id)
+                    dialog.dismiss()
+                } else toast("Duplicate URL")
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+
+        btnCancel.setOnClickListener { dialog.dismiss() }
+
+        dialog.show()
     }
 
     private fun normalizeUrl(url: String): String {
@@ -482,27 +487,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmDeleteTab(tabId: String) {
-        AlertDialog.Builder(this)
-            .setTitle("Delete Tab?")
-            .setMessage("Are you sure you want to delete this tab?")
-            .setPositiveButton("Delete") { _, _ ->
-                val index = tabs.indexOfFirst { it.id == tabId }
-                if (index != -1) {
-                    webViews[tabId]?.let { webContainer.removeView(it); it.destroy() }
-                    webViews.remove(tabId)
-                    progressBars[tabId]?.let { webContainer.removeView(it) }
-                    progressBars.remove(tabId)
-                    errorShown.remove(tabId)
+        val dialog = GlassDialog(this, R.layout.dialog_delete_confirm)
+        val view = dialog.findViewById<View>(R.id.dialog_content)
+        val btnDelete = view.findViewById<Button>(R.id.btn_delete)
+        val btnCancel = view.findViewById<Button>(R.id.btn_cancel)
 
-                    tabs.removeAt(index)
-                    tabManager.saveTabs(tabs)
-                    refreshTabsMenu()
+        btnDelete.setOnClickListener {
+            val index = tabs.indexOfFirst { it.id == tabId }
+            if (index != -1) {
+                webViews[tabId]?.let { webContainer.removeView(it); it.destroy() }
+                webViews.remove(tabId)
+                progressBars[tabId]?.let { webContainer.removeView(it) }
+                progressBars.remove(tabId)
+                errorShown.remove(tabId)
 
-                    if (currentTabId == tabId) showTab(tabs.first().id)
-                }
+                tabs.removeAt(index)
+                tabManager.saveTabs(tabs)
+                refreshTabsMenu()
+
+                if (currentTabId == tabId) showTab(tabs.first().id)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            dialog.dismiss()
+        }
+
+        btnCancel.setOnClickListener { dialog.dismiss() }
+
+        dialog.show()
     }
 
     private fun moveTab(index: Int, direction: Int) {
@@ -521,31 +531,36 @@ class MainActivity : AppCompatActivity() {
         if (index == -1) return
         val tab = tabs[index]
 
-        val view = layoutInflater.inflate(R.layout.dialog_tab_editor, null)
+        val dialog = GlassDialog(this, R.layout.dialog_tab_editor_glass)
+        val view = dialog.findViewById<View>(R.id.dialog_content)
         val nameInput = view.findViewById<TextInputEditText>(R.id.tabNameInput)
         val urlInput = view.findViewById<TextInputEditText>(R.id.tabUrlInput)
         val emojiInput = view.findViewById<TextInputEditText>(R.id.tabEmojiInput)
+        val btnConfirm = view.findViewById<Button>(R.id.btn_confirm)
+        val btnCancel = view.findViewById<Button>(R.id.btn_cancel)
 
         nameInput.setText(tab.name)
         urlInput.setText(tab.url)
         emojiInput.setText(tab.emoji ?: "")
+        btnConfirm.setText("Save")
 
-        AlertDialog.Builder(this)
-            .setView(view)
-            .setPositiveButton("Save") { _, _ ->
-                val newName = nameInput.text?.toString()?.trim() ?: ""
-                val newUrl = normalizeUrl(urlInput.text?.toString()?.trim() ?: "")
-                if (newName.isNotEmpty() && newUrl.isNotEmpty()) {
-                    val updated = tab.copy(name = newName, url = newUrl, emoji = emojiInput.text?.toString()?.trim())
-                    tabs[index] = updated
-                    tabManager.saveTabs(tabs)
-                    if (tab.url != newUrl) webViews[tabId]?.loadUrl(newUrl)
-                    refreshTabsMenu()
-                    showTab(tabId)
-                }
+        btnConfirm.setOnClickListener {
+            val newName = nameInput.text?.toString()?.trim() ?: ""
+            var newUrl = normalizeUrl(urlInput.text?.toString()?.trim() ?: "")
+            if (newName.isNotEmpty() && newUrl.isNotEmpty()) {
+                val updated = tab.copy(name = newName, url = newUrl, emoji = emojiInput.text?.toString()?.trim())
+                tabs[index] = updated
+                tabManager.saveTabs(tabs)
+                if (tab.url != newUrl) webViews[tabId]?.loadUrl(newUrl)
+                refreshTabsMenu()
+                showTab(tabId)
+                dialog.dismiss()
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+
+        btnCancel.setOnClickListener { dialog.dismiss() }
+
+        dialog.show()
     }
 
     private fun configureSystemBars() {
@@ -688,22 +703,45 @@ class MainActivity : AppCompatActivity() {
                 toolbarProgressLine.visibility = View.GONE
             }.start()
         }
-        val html = """
-            <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-            <style>body { font-family: sans-serif; text-align: center; padding: 56px 24px; color: #F5F5F5; background: #080808; }
-            h2 { font-size: 20px; margin-bottom: 8px; } p { font-size: 14px; color: #B0B0B0; }
-            a { display: inline-block; margin-top: 20px; padding: 10px 30px; background: #7AA2FF; color: #080808; text-decoration: none; border-radius: 22px; font-weight: bold; }</style></head>
-            <body style="text-align:center; padding:56px 24px; color:#F5F5F5; background:#0B0D12;">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="margin-bottom:16px; opacity:0.6;">
-                <path d="M12,7C8.15,7 5,8.15 5,12c0,3.31 2.69,6 6,6s6,-2.69 6-6c0,-3.31 -2.69-6-6-6zM22,12c0,1.38 -1.13,2.5 -2.5,2.5s-2.5,-1.13 -2.5-2.5 1.13,-2.5 2.5-2.5 2.5,1.13 2.5,2.5zM13.5,13.5c-.83,0 -1.5,-1.5 -1.5,-1.5s.7,-1.5 1.5,-1.5 1.5,1.5 1.5,1.5 -0.7,1.5 -1.5,1.5z" fill="#7AA2FF"/>
-            </svg>
-            <h2>Can't reach ${tab.name}</h2>
-            <div style="display:inline-block; background:#1A1A1A; padding:4px 12px; border-radius:8px; font-family:monospace; font-size:14px; color:#7AA2FF; margin:16px 0;">${tab.url}</div>
-            <p style="color:#B0B0B0;">Make sure the server is running on your phone</p>
-            <a href="$RETRY_SCHEME://retry" style="display:inline-block; margin-top:20px; padding:10px 30px; background:#7AA2FF; color:#0B0D12; text-decoration:none; border-radius:22px; font-weight:bold;">Retry</a>
-        </body></html>
-        """.trimIndent()
-        webViews[id]?.loadDataWithBaseURL(tab.url, html, "text/html", "UTF-8", null)
+
+        // Remove any existing error overlay
+        val existingOverlay = webContainer.findViewById<View>(R.id.error_card)
+        existingOverlay?.let { webContainer.removeView(it) }
+
+        // Inflate glass error overlay
+        val overlay = layoutInflater.inflate(R.layout.error_page_glass, webContainer, false)
+        val errorTitle = overlay.findViewById<TextView>(R.id.errorTitle)
+        val errorUrl = overlay.findViewById<TextView>(R.id.errorUrl)
+        val btnRetry = overlay.findViewById<Button>(R.id.btn_retry)
+
+        errorTitle.text = "Can't reach ${tab.name}"
+        errorUrl.text = tab.url
+
+        // Press animation for retry button (0.92 scale)
+        btnRetry.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(50).start()
+                    false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                    false
+                }
+                else -> false
+            }
+        }
+
+        btnRetry.setOnClickListener {
+            webContainer.removeView(overlay)
+            loadFresh(id)
+        }
+
+        // Add overlay to webContainer centered
+        webContainer.addView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply { gravity = Gravity.CENTER })
     }
 
     private fun setUpDownloads(wv: WebView) {
