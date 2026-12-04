@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <group android:checkableBehavior="single">
+    <group android:id="@+id/tabs_group" android:checkableBehavior="single">
+        <!-- Dynamic tabs inserted here -->
+    </group>
+
+    <group android:id="@+id/settings_group">
         <item
-            android:id="@+id/nav_chat"
-            android:icon="@drawable/ic_chat"
-            android:title="@string/nav_chat" />
-        <item
-            android:id="@+id/nav_cloudcli"
-            android:icon="@drawable/ic_cloudcli"
-            android:title="@string/nav_cloudcli" />
+            android:id="@+id/nav_add_tab"
+            android:icon="@android:drawable/ic_menu_add"
+            android:title="Add URL" />
     </group>
 </menu>

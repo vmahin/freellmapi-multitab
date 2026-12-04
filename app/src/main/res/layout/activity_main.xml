@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Root keeps Task 3/4 behavior: system-bar + IME insets are applied as padding
-     on this view, so nothing renders under the bars and the WebViews sit above
-     the keyboard. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root"
@@ -16,7 +13,6 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <!-- Content -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -32,49 +28,13 @@
                 app:titleTextColor="@color/text_primary" />
 
             <FrameLayout
+                android:id="@+id/webContainer"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1">
-
-                <!-- Tab 0: Chat -->
-                <WebView
-                    android:id="@+id/webViewChat"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent" />
-
-                <!-- Tab 1: CloudCLI (shown only via showTab(1)) -->
-                <WebView
-                    android:id="@+id/webViewCloudcli"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:visibility="gone" />
-
-                <!-- Per-tab progress bars. They sit above the WebViews in the same
-                     container and are never hidden by a tab switch, so a loading
-                     page keeps its bar while visible. -->
-                <ProgressBar
-                    android:id="@+id/progressChat"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="3dp"
-                    android:layout_gravity="top"
-                    android:indeterminate="true"
-                    android:visibility="gone" />
-
-                <ProgressBar
-                    android:id="@+id/progressCloudcli"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="3dp"
-                    android:layout_gravity="top"
-                    android:indeterminate="true"
-                    android:visibility="gone" />
-
-            </FrameLayout>
+                android:layout_weight="1" />
 
         </LinearLayout>
 
-        <!-- Sidebar -->
         <com.google.android.material.navigation.NavigationView
             android:id="@+id/navigationView"
             android:layout_width="wrap_content"

@@ -1,29 +1,29 @@
 # FreeLLM Multi
 
-A lightweight Android app that wraps two local web UIs into a single tabbed interface with a drawer sidebar.
+A lightweight, persistent multi-tab Android WebView wrapper designed for local dev servers.
 
 ## Features
 
-- **Two WebView tabs**, fully persistent (no reload on switch):
-  - **Chat** — `http://localhost:5173/models/chat` (FreeLLM web client)
-  - **CloudCLI** — `http://localhost:4001/` (CloudCLI UI)
-- **Drawer sidebar** with icons — tap or edge-swipe to open, switches tabs instantly
-- **Safe system-bar insets** — content never renders under the status bar or navigation bar, even on Android 15+ (edge-to-edge enforcement opt-out + runtime padding fallback)
-- **Keyboard-aware layout** — `adjustResize` + IME inset handling + auto `scrollIntoView` so chat inputs stay visible
-- **File upload** — `<input type="file">` opens the device file picker (Storage Access Framework, no permissions needed)
-- **File download** — normal URLs via `DownloadManager`; `blob:` and `data:` URLs fetched in-page and saved via MediaStore (API 29+) or legacy public Downloads (API 26–28)
-- **Error page with Retry** — when the dev server is unreachable, shows a dark error screen with a working Retry button
-- **Toolbar Reload** — reloads the current page, or re-requests the real URL if on the error page
-- **Back navigation** — WebView history → close drawer → exit
-- **Rotation-safe** — tab index, WebView state, and error flags survive config changes
+- **Custom Adaptive Icon** — A unique brand logo with support for themed icons (monochrome layer) and legacy launchers.
+- **Dynamic Tab Management** — Add, edit, delete, and reorder your own URLs directly from the sidebar.
+  - Defaults to **Chat** (`http://localhost:5173/models/chat`) and **CloudCLI** (`http://localhost:4001`).
+  - Persists your tab list and last active tab across relaunches.
+- **Lazy Persistence** — WebViews are created only when a tab is first opened and kept alive in the background (no reloads on switch).
+- **Drawer Sidebar** — Switch tabs instantly via a material design sidebar (tap or edge-swipe).
+- **Safe System-Bar Insets** — Edge-to-edge support that works even on Android 15+. Content starts below the status bar and avoids the navigation bar.
+- **Keyboard-Aware Layout** — Handles the IME (keyboard) inset so chat inputs and focused elements stay visible while typing.
+- **File Handling**:
+  - **Upload** — Full support for `<input type="file">` via the Storage Access Framework (no permissions required).
+  - **Download** — Standard URLs via `DownloadManager`; `blob:` and `data:` URLs are fetched in-page and saved to the public Downloads folder.
+- **Network Security** — Configured to allow cleartext (`http`) for `localhost`, `127.0.0.1`, and user-added URLs.
+- **Error Recovery** — Custom dark error screens with a native Retry button for unreachable servers.
+- **Rotation-Safe** — Preserves all WebView states, scroll positions, and tab order during screen rotation.
 
 ## Requirements
 
-**Both local servers must be running on the same device** before launching the app:
+**The local servers must be running on the same device** (or reachable via the shared network) before launching the app:
 - FreeLLM Chat server at `http://localhost:5173/models/chat`
 - CloudCLI UI server at `http://localhost:4001/`
-
-If the servers aren't reachable, the app will show an error page with a Retry button.
 
 ## Build
 
@@ -57,11 +57,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Known Limitations
 
-- **No remote access** — the WebViews load `localhost` URLs, so the servers must run on the same device. A phone on Wi-Fi cannot reach a laptop's `localhost`.
-- **No adb/emulator in the build environment** — the APK is verified with `aapt2 dump badging` and `apksigner verify`, but not launched at build time.
-- **No HTTPS** — dev servers use plain HTTP; `network_security_config.xml` permits cleartext only for `localhost` / `127.0.0.1`.
-- **Single-process WebView** — both tabs share the same process; a crash in one could affect the other (rare on modern WebView).
-- **ARM64 only** — the Gradle configuration pins the ARM64 `aapt2`; x86 builds would need the override removed.
+- **No remote access** — The WebViews load `localhost` URLs by default; the servers must run on the same device for these to resolve.
+- **Cleartext only** — Dev servers use plain HTTP; `network_security_config.xml` permits cleartext traffic.
+- **Single-process WebView** — All tabs share the same render process.
 
 ## License
 
