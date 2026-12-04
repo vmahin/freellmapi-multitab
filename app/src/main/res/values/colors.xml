@@ -3,8 +3,40 @@
     <color name="app_background">#080808</color>
     <color name="topbar_background">#101010</color>
     <color name="sidebar_background">#121212</color>
-    <color name="text_primary">#F5F5F5</color>
     <color name="text_muted">#9A9A9A</color>
+    <color name="icon_background">#0F1B33</color>
+    <color name="splash_background">#0B0D12</color>
+    <color name="primary">#7AA2FF</color>
+    <color name="surface">#121620</color>
+    <color name="background">#0B0D12</color>
+    <color name="on_surface">#E6E9F2</color>
+    <color name="accent_container">#2A3B6B</color>
+
+    <!-- Liquid Glass Design System Tokens -->
+    <!-- Glass Fill -->
+    <color name="glass_fill">#1AFFFFFF</color>
+    <color name="glass_fill_strong">#29FFFFFF</color>
+    <!-- Glass Border Gradient (top to bottom) -->
+    <color name="glass_border_top">#66FFFFFF</color>
+    <color name="glass_border_bottom">#0DFFFFFF</color>
+    <!-- Glass Inner Highlight -->
+    <color name="glass_highlight">#33FFFFFF</color>
+    <!-- Text on Glass -->
+    <color name="text_primary">#F2F5FF</color>
+    <color name="text_secondary">#A9B4D0</color>
+    <!-- Accent & Glow -->
     <color name="accent">#7AA2FF</color>
-    <color name="icon_background">#1E1E1E</color>
+    <color name="accent_glow">#4D7AA2FF</color>
+    <!-- Mesh Gradient Background -->
+    <color name="mesh_base">#070A12</color>
+    <color name="mesh_blue">#5A2F6BFF</color>
+    <color name="mesh_violet">#4D8A5CFF</color>
+    <color name="mesh_cyan">#3321D4FD</color>
+
+    <!-- Legacy glass colors (kept for backward compatibility) -->
+    <color name="glass_surface">#80121620</color>
+    <color name="glass_surface_strong">#CC121620</color>
+    <color name="glass_border">#337AA2FF</color>
+    <color name="glass_border_strong">#667AA2FF</color>
+    <color name="glass_shadow">#40000000</color>
 </resources>

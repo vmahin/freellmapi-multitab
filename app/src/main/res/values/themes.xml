@@ -1,30 +1,80 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <!-- Shared attributes for every API level. -->
-    <style name="AppTheme.Base" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="android:windowBackground">@color/app_background</item>
-        <item name="android:statusBarColor">@color/app_background</item>
-        <item name="android:navigationBarColor">@color/app_background</item>
+    <!-- Material 3 Dark Theme -->
+    <style name="Theme.M3.Dark" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowIsTranslucent">false</item>
+
+        <!-- Material color scheme -->
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryVariant">@color/surface</item>
+        <item name="colorSecondary">@color/accent_container</item>
+        <item name="colorSecondaryVariant">@color/surface</item>
+        <item name="colorOnPrimary">@color/on_surface</item>
+        <item name="colorOnSecondary">@color/on_surface</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorAccent">@color/accent_container</item>
+        <item name="colorError">@color/on_surface</item>
+        <item name="colorOnError">@color/on_surface</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface</item>
 
         <!-- Toolbar -->
-        <item name="colorPrimary">@color/topbar_background</item>
-        <item name="colorPrimaryDark">@color/app_background</item>
-        <item name="colorAccent">@color/accent</item>
-        <item name="colorOnPrimary">@color/text_primary</item>
+        <item name="titleTextColor">@color/on_surface</item>
+        <item name="colorControlActivated">@color/accent_container</item>
 
-        <!-- NavigationView palette -->
-        <item name="colorSurface">@color/sidebar_background</item>
-        <item name="colorOnSurface">@color/text_primary</item>
-        <item name="android:textColorPrimary">@color/text_primary</item>
-        <item name="android:textColorSecondary">@color/text_muted</item>
-
-        <!-- Toolbar title -->
-        <item name="titleTextColor">@color/text_primary</item>
+        <!-- NavigationView styling -->
+        <item name="navigationViewStyle">@style/Widget.M3.NavigationView</item>
     </style>
 
-    <style name="AppTheme" parent="AppTheme.Base" />
+    <style name="Widget.M3.NavigationView" parent="Widget.MaterialComponents.NavigationView">
+        <item name="itemShapeAppearance">@style/ShapeAppearance.M3.SmallComponent</item>
+        <item name="itemShapeInsetStart">12dp</item>
+        <item name="itemShapeInsetEnd">12dp</item>
+        <item name="itemBackground">@drawable/nav_item_glass_selector</item>
+    </style>
+
+
+    <style name="AppTheme" parent="Theme.M3.Dark" />
+
+    <style name="ThemeOverlay.M3.Dark.ActionBar" parent="">
+        <item name="colorPrimary">@color/glass_surface</item>
+        <item name="colorPrimaryDark">@color/glass_surface</item>
+        <item name="colorAccent">@color/accent_container</item>
+        <item name="colorOnPrimary">@color/on_surface</item>
+        <item name="colorSurface">@color/glass_surface</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface</item>
+        <item name="colorControlActivated">@color/accent_container</item>
+    </style>
+
+    <style name="ThemeOverlay.M3.Dark.AccentProgress" parent="Widget.AppCompat.ProgressBar.Horizontal">
+        <item name="colorAccent">@color/accent_container</item>
+        <item name="android:progressDrawable">@drawable/progress_accent</item>
+    </style>
+
+    <style name="ShapeAppearance.M3.SmallComponent" parent="ShapeAppearance.Material3.SmallComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
+
+    <style name="ShapeAppearance.M3.LargeComponent" parent="ShapeAppearance.Material3.LargeComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">24dp</item>
+    </style>
+
+    <!-- Android 12+ Splash Screen Theme -->
+    <style name="Theme.App.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/logo</item>
+        <item name="postSplashScreenTheme">@style/AppTheme</item>
+    </style>
 </resources>

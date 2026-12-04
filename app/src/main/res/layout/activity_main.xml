@@ -4,9 +4,14 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/app_background"
+    android:background="@android:color/transparent"
     android:clipChildren="true"
     android:clipToPadding="true">
+
+    <!-- Liquid Glass Mesh Background -->
+    <com.freellmapi.multitab.MeshBackgroundView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <androidx.drawerlayout.widget.DrawerLayout
         android:id="@+id/drawerLayout"
@@ -22,10 +27,16 @@
                 android:id="@+id/toolbar"
                 android:layout_width="match_parent"
                 android:layout_height="?attr/actionBarSize"
-                android:background="@color/topbar_background"
-                android:elevation="4dp"
-                android:theme="@style/ThemeOverlay.MaterialComponents.Dark.ActionBar"
-                app:titleTextColor="@color/text_primary" />
+                android:background="@drawable/toolbar_glass"
+                android:theme="@style/ThemeOverlay.M3.Dark.ActionBar"
+                app:titleTextAppearance="@style/TextAppearance.MaterialComponents.Subtitle1"
+                app:titleTextColor="@color/on_surface" />
+
+            <ProgressBar
+                android:id="@+id/progressBarToolbar"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                style="@style/ThemeOverlay.M3.Dark.AccentProgress" />
 
             <FrameLayout
                 android:id="@+id/webContainer"
@@ -40,7 +51,7 @@
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
             android:layout_gravity="start"
-            android:background="@color/sidebar_background"
+            android:background="@drawable/glass_surface"
             app:itemIconTint="@color/nav_item_color"
             app:itemTextColor="@color/nav_item_color"
             app:headerLayout="@layout/nav_header"

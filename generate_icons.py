@@ -49,8 +49,8 @@ def generate_icons(logo_path, res_dir):
         os.makedirs(den_dir, exist_ok=True)
 
         # ic_launcher (square with background)
-        # Use #1E1E1E as requested
-        bg_color = (30, 30, 30, 255)
+        # Use #0F1B33 as requested
+        bg_color = (15, 27, 51, 255)
         legacy_sq = Image.new("RGBA", (size, size), bg_color)
 
         # Scale logo to about 80% of legacy icon size

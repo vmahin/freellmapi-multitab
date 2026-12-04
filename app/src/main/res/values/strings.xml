@@ -7,4 +7,6 @@
     <string name="title_cloudcli">CloudCLI</string>
     <string name="menu_desc">Open navigation drawer</string>
     <string name="action_reload">Reload</string>
+    <string name="local_ai_workspace">Local AI workspace</string>
+    <string name="app_version">v1.0</string>
 </resources>

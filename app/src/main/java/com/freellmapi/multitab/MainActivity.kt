@@ -9,10 +9,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -45,6 +49,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
+import android.graphics.drawable.Drawable
 import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
@@ -64,7 +69,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val IME_SCROLL_DELAY_MS = 250L
-        val BAR_COLOR = Color.parseColor("#080808")
+        val BAR_COLOR = Color.parseColor("#121620")
         const val RETRY_SCHEME = "freellm-retry"
         const val TAG = "FreeLLMMulti"
         const val PERMISSION_WRITE_STORAGE = 2001
@@ -76,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var navigationView: NavigationView
     private lateinit var toolbar: Toolbar
+    private lateinit var progressBarToolbar: ProgressBar
     private lateinit var drawerToggle: ActionBarDrawerToggle
     private lateinit var webContainer: FrameLayout
 
@@ -95,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var imeVisible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         tabManager = TabManager(this)
         tabs.addAll(tabManager.getTabs())
@@ -106,13 +113,17 @@ class MainActivity : AppCompatActivity() {
         drawerLayout = findViewById(R.id.drawerLayout)
         navigationView = findViewById(R.id.navigationView)
         toolbar = findViewById(R.id.toolbar)
+        progressBarToolbar = findViewById(R.id.progressBarToolbar)
         webContainer = findViewById(R.id.webContainer)
 
         setUpDrawer()
         setUpBackHandling()
         applyInsetsFallback()
+        setupGlassBlur()
 
         refreshTabsMenu()
+
+        navigationView.addHeaderView(layoutInflater.inflate(R.layout.drawer_footer, null))
 
         val lastTabId = savedInstanceState?.getString(KEY_CURRENT_TAB_ID) ?: tabManager.getLastActiveTabId()
         val initialTabId = if (tabs.any { it.id == lastTabId }) lastTabId!! else tabs.first().id
@@ -143,7 +154,11 @@ class MainActivity : AppCompatActivity() {
         tabs.forEachIndexed { i, tab ->
             menu.add(R.id.tabs_group, i, i, "${tab.emoji ?: ""} ${tab.name}".trim()).apply {
                 isCheckable = true
-                setIcon(android.R.drawable.ic_menu_compass)
+                val iconRes = when {
+                    tab.emoji != null -> getTabIconResource(tab.emoji)
+                    else -> R.drawable.ic_tab
+                }
+                setIcon(iconRes)
             }
         }
 
@@ -222,6 +237,9 @@ class MainActivity : AppCompatActivity() {
 
         val activeWv = getOrCreateWebView(tabId)
         activeWv.isVisible = true
+
+        progressBarToolbar.isVisible = (activeWv.progress < 100)
+        progressBarToolbar.progress = activeWv.progress
 
         navigationView.setCheckedItem(index)
         supportActionBar?.title = tabs[index].name
@@ -355,9 +373,9 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             @Suppress("DEPRECATION")
-            window.statusBarColor = BAR_COLOR
+            window.statusBarColor = Color.TRANSPARENT
             @Suppress("DEPRECATION")
-            window.navigationBarColor = BAR_COLOR
+            window.navigationBarColor = Color.TRANSPARENT
             val controller = WindowCompat.getInsetsController(window, findViewById<View>(android.R.id.content))
             controller.isAppearanceLightStatusBars = false
             controller.isAppearanceLightNavigationBars = false
@@ -383,6 +401,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.requestApplyInsets()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun setupGlassBlur() {
+        val blurRenderEffect = RenderEffect.createBlurEffect(20f, 20f, Shader.TileMode.CLAMP)
+
+        // Max 2 blurred surfaces: Toolbar + NavigationView (drawer)
+        toolbar.setRenderEffect(blurRenderEffect)
+        navigationView.setRenderEffect(blurRenderEffect)
     }
 
     private fun onImeChanged(visible: Boolean) {
@@ -427,9 +454,14 @@ class MainActivity : AppCompatActivity() {
             val id = getTabId()
             if (u != null && !u.startsWith("data:") && !u.startsWith("blob:")) errorShown[id] = false
             progressBars[id]?.isVisible = true
+            if (id == currentTabId) progressBarToolbar.isVisible = true
         }
 
-        override fun onPageFinished(v: WebView?, u: String?) { progressBars[getTabId()]?.isVisible = false }
+        override fun onPageFinished(v: WebView?, u: String?) {
+            val id = getTabId()
+            progressBars[id]?.isVisible = false
+            if (id == currentTabId) progressBarToolbar.isVisible = false
+        }
 
         override fun onReceivedError(v: WebView?, r: WebResourceRequest?, e: WebResourceError?) {
             if (r?.isForMainFrame == true) showErrorPage(getTabId())
@@ -442,7 +474,12 @@ class MainActivity : AppCompatActivity() {
 
     private inner class Chromium(private val wv: WebView) : WebChromeClient() {
         override fun onProgressChanged(v: WebView?, p: Int) {
-            progressBars[webViews.entries.find { it.value === wv }?.key]?.isVisible = p < 100
+            val id = webViews.entries.find { it.value === wv }?.key
+            progressBars[id]?.isVisible = p < 100
+            if (id == currentTabId) {
+                progressBarToolbar.isVisible = p < 100
+                progressBarToolbar.progress = p
+            }
         }
 
         override fun onShowFileChooser(wv: WebView?, cb: ValueCallback<Array<Uri>>?, p: FileChooserParams?): Boolean {
@@ -466,13 +503,21 @@ class MainActivity : AppCompatActivity() {
         val tab = tabs.find { it.id == id } ?: return
         errorShown[id] = true
         progressBars[id]?.isVisible = false
+        if (id == currentTabId) progressBarToolbar.isVisible = false
         val html = """
             <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
             <style>body { font-family: sans-serif; text-align: center; padding: 56px 24px; color: #F5F5F5; background: #080808; }
             h2 { font-size: 20px; margin-bottom: 8px; } p { font-size: 14px; color: #B0B0B0; }
             a { display: inline-block; margin-top: 20px; padding: 10px 30px; background: #7AA2FF; color: #080808; text-decoration: none; border-radius: 22px; font-weight: bold; }</style></head>
-            <body><h2>Can't reach ${tab.name}</h2><p>The server at <code>${tab.url}</code> isn't responding.</p>
-            <a href="$RETRY_SCHEME://retry">Retry</a></body></html>
+            <body style="text-align:center; padding:56px 24px; color:#F5F5F5; background:#0B0D12;">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="margin-bottom:16px; opacity:0.6;">
+                <path d="M12,7C8.15,7 5,8.15 5,12c0,3.31 2.69,6 6,6s6,-2.69 6-6c0,-3.31 -2.69-6-6-6zM22,12c0,1.38 -1.13,2.5 -2.5,2.5s-2.5,-1.13 -2.5-2.5 1.13,-2.5 2.5-2.5 2.5,1.13 2.5,2.5zM13.5,13.5c-.83,0 -1.5,-1.5 -1.5,-1.5s.7,-1.5 1.5,-1.5 1.5,1.5 1.5,1.5 -0.7,1.5 -1.5,1.5z" fill="#7AA2FF"/>
+            </svg>
+            <h2>Can't reach ${tab.name}</h2>
+            <div style="display:inline-block; background:#1A1A1A; padding:4px 12px; border-radius:8px; font-family:monospace; font-size:14px; color:#7AA2FF; margin:16px 0;">${tab.url}</div>
+            <p style="color:#B0B0B0;">Make sure the server is running on your phone</p>
+            <a href="$RETRY_SCHEME://retry" style="display:inline-block; margin-top:20px; padding:10px 30px; background:#7AA2FF; color:#0B0D12; text-decoration:none; border-radius:22px; font-weight:bold;">Retry</a>
+        </body></html>
         """.trimIndent()
         webViews[id]?.loadDataWithBaseURL(tab.url, html, "text/html", "UTF-8", null)
     }
@@ -594,6 +639,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean { menuInflater.inflate(R.menu.menu_main, menu); return true }
+
+    private fun getTabIconResource(emoji: String): Int {
+        return when (emoji) {
+            "💬" -> R.drawable.ic_chat
+            "💻" -> R.drawable.ic_cloudcli
+            else -> R.drawable.ic_tab
+        }
+    }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (drawerToggle.onOptionsItemSelected(item)) return true
