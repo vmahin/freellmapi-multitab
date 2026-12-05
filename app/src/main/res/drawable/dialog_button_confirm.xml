@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Soft shadow -->
+    <!-- Shadow -->
     <item android:top="2dp" android:left="1dp" android:right="1dp" android:bottom="-2dp">
         <shape android:shape="rectangle">
-            <solid android:color="@color/accent_glow" />
-            <corners android:radius="28dp" />
+            <solid android:color="#4D7AA2FF" />
+            <corners android:radius="24dp" />
         </shape>
     </item>
-    <!-- Accent gradient fill -->
+    <!-- Accent gradient: #7AA2FF to #8A5CFF -->
     <item android:bottom="2dp">
         <shape android:shape="rectangle">
             <gradient
                 android:type="linear"
-                android:startColor="@color/accent"
-                android:endColor="@color/accent_glow"
+                android:startColor="#7AA2FF"
+                android:endColor="#8A5CFF"
                 android:angle="45" />
-            <corners android:radius="28dp" />
+            <corners android:radius="24dp" />
         </shape>
     </item>
     <!-- Top inner highlight -->
@@ -31,8 +31,8 @@
                 android:endColor="@android:color/transparent"
                 android:angle="270" />
             <corners
-                android:topLeftRadius="27dp"
-                android:topRightRadius="27dp"
+                android:topLeftRadius="23dp"
+                android:topRightRadius="23dp"
                 android:bottomLeftRadius="0dp"
                 android:bottomRightRadius="0dp" />
         </shape>

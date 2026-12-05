@@ -16,13 +16,12 @@ import android.widget.TextView
 import androidx.annotation.LayoutRes
 
 /**
- * Base dialog class with frosted glass styling:
- * - Transparent window background
- * - Centered glass_card container (32dp radius)
- * - Android 12+ (API 31+): Background blur radius 40 + FLAG_BLUR_BEHIND
- * - API < 31: 60% dim behind
- *
- * View properties are initialized after setContentView for null-safety.
+ * Dialog with opaque frosted glass card:
+ * - Opaque dark glass card (gradient #F20F1B33 → #F2121620, 28dp corners)
+ * - 65% dim behind, no blur
+ * - 90% screen width, centered
+ * - AdjustResize for keyboard
+ * - View properties initialized after setContentView
  */
 open class GlassDialog @JvmOverloads constructor(
     context: Context,
@@ -48,21 +47,29 @@ open class GlassDialog @JvmOverloads constructor(
 
         window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            setDimAmount(0f) // We'll set dim/blur programmatically
+            setDimAmount(0.65f) // 65% dim
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
             // Make window floating and centered
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
 
+            // NO BLUR - only dim
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Android 12+: Enable background blur
-                setBackgroundBlurRadius(40)
-                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                setDimAmount(0f) // No dim when blur is active
+                // NO BLUR - only dim
+                setDimAmount(0.65f)
             } else {
-                // API < 31: Use 60% dim
-                setDimAmount(0.6f)
+                setDimAmount(0.65f)
             }
+        }
+
+        // Set window to 90% screen width, centered, with adjustResize for keyboard
+        window?.apply {
+            val displayMetrics = context.resources.displayMetrics
+            val width = (displayMetrics.widthPixels * 0.9f).toInt()
+            setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(android.view.Gravity.CENTER)
+            // Move dialog above keyboard
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
 
         // Initialize view references AFTER setContentView
@@ -71,11 +78,7 @@ open class GlassDialog @JvmOverloads constructor(
         // Fade-in animation (respect reduce animations)
         if (animationsEnabled) {
             val fadeIn = android.view.animation.AnimationUtils.loadAnimation(context, android.R.anim.fade_in)
-            // Try multiple possible container IDs
-            findViewById<View>(R.id.glass_card_container)
-                ?.startAnimation(fadeIn)
-                ?: findViewById<View>(android.R.id.content)
-                ?.startAnimation(fadeIn)
+            findViewById<View>(android.R.id.content)?.startAnimation(fadeIn)
         }
     }
 

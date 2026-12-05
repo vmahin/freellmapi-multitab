@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Focused state: dark glass pill with accent border -->
+    <item android:state_focused="true">
+        <layer-list>
+            <!-- Fill: #26FFFFFF (15% white) -->
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#26FFFFFF" />
+                    <corners android:radius="28dp" />
+                </shape>
+            </item>
+            <!-- Accent border: 1dp #7AA2FF -->
+            <item>
+                <shape android:shape="rectangle">
+                    <stroke android:width="1dp" android:color="@color/accent" />
+                    <corners android:radius="28dp" />
+                </shape>
+            </item>
+            <!-- Top inner highlight -->
+            <item
+                android:top="1dp"
+                android:bottom="200dp"
+                android:left="1dp"
+                android:right="1dp">
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:type="linear"
+                        android:startColor="#22FFFFFF"
+                        android:endColor="@android:color/transparent"
+                        android:angle="270" />
+                    <corners
+                        android:topLeftRadius="27dp"
+                        android:topRightRadius="27dp"
+                        android:bottomLeftRadius="0dp"
+                        android:bottomRightRadius="0dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <!-- Default state: dark glass pill -->
+    <item>
+        <layer-list>
+            <!-- Fill: #26FFFFFF (15% white) -->
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#26FFFFFF" />
+                    <corners android:radius="28dp" />
+                </shape>
+            </item>
+            <!-- Subtle stroke -->
+            <item>
+                <shape android:shape="rectangle">
+                    <stroke android:width="1dp" />
+                    <gradient
+                        android:type="linear"
+                        android:startColor="#1AFFFFFF"
+                        android:endColor="#05FFFFFF"
+                        android:angle="270" />
+                    <corners android:radius="28dp" />
+                </shape>
+            </item>
+            <!-- Top inner highlight -->
+            <item
+                android:top="1dp"
+                android:bottom="200dp"
+                android:left="1dp"
+                android:right="1dp">
+                <shape android:shape="rectangle">
+                    <gradient
+                        android:type="linear"
+                        android:startColor="#22FFFFFF"
+                        android:endColor="@android:color/transparent"
+                        android:angle="270" />
+                    <corners
+                        android:topLeftRadius="27dp"
+                        android:topRightRadius="27dp"
+                        android:bottomLeftRadius="0dp"
+                        android:bottomRightRadius="0dp" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

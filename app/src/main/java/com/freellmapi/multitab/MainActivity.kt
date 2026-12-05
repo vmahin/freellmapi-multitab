@@ -503,9 +503,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAddTabDialog() {
+        // Close drawer first, then show dialog after it closes
+        if (drawerLayout.isDrawerOpen(drawerPanel)) {
+            drawerLayout.closeDrawer(drawerPanel)
+            // Post delayed to wait for drawer to close
+            drawerLayout.postDelayed({ showAddTabDialogInternal() }, 150)
+        } else {
+            showAddTabDialogInternal()
+        }
+    }
+
+    private fun showAddTabDialogInternal() {
         val dialog = GlassDialog(this, R.layout.dialog_tab_editor_glass)
 
-        // Check if dialog has required views
         if (!dialog.hasRequiredViews()) {
             toast("Dialog layout error - missing required views")
             return
@@ -561,6 +571,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmDeleteTab(tabId: String) {
+        // Close drawer first, then show dialog after it closes
+        if (drawerLayout.isDrawerOpen(drawerPanel)) {
+            drawerLayout.closeDrawer(drawerPanel)
+            drawerLayout.postDelayed({ confirmDeleteTabInternal(tabId) }, 150)
+        } else {
+            confirmDeleteTabInternal(tabId)
+        }
+    }
+
+    private fun confirmDeleteTabInternal(tabId: String) {
         val dialog = GlassDialog(this, R.layout.dialog_delete_confirm)
 
         dialog.btnDelete?.setOnClickListener {
@@ -598,6 +618,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showEditTabDialog(tabId: String) {
+        val index = tabs.indexOfFirst { it.id == tabId }
+        if (index == -1) return
+        val tab = tabs[index]
+
+        // Close drawer first, then show dialog after it closes
+        if (drawerLayout.isDrawerOpen(drawerPanel)) {
+            drawerLayout.closeDrawer(drawerPanel)
+            drawerLayout.postDelayed({ showEditTabDialogInternal(tabId) }, 150)
+        } else {
+            showEditTabDialogInternal(tabId)
+        }
+    }
+
+    private fun showEditTabDialogInternal(tabId: String) {
         val index = tabs.indexOfFirst { it.id == tabId }
         if (index == -1) return
         val tab = tabs[index]
