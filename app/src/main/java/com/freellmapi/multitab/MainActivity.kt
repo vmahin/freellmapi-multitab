@@ -54,6 +54,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -250,6 +251,11 @@ class MainActivity : AppCompatActivity() {
 
         // "Add URL" button click (now handled by header click in adapter)
 
+        // Reset to defaults button click
+        findViewById<Button>(R.id.btn_reset_defaults)?.setOnClickListener {
+            showResetDefaultsDialog()
+        }
+
         // Drawer listener for staggered item animation (no blur)
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
@@ -326,6 +332,7 @@ class MainActivity : AppCompatActivity() {
             private val title: TextView = view.findViewById(R.id.item_title)
             private val check: ImageView = view.findViewById(R.id.item_check)
             private val shimmer: ShimmerView = view.findViewById(R.id.item_shimmer)
+            private val btnMore: ImageButton = view.findViewById(R.id.btn_more)
 
             fun bindTab(tab: Tab, isActive: Boolean) {
                 title.text = "${tab.emoji ?: ""} ${tab.name}".trim()
@@ -352,6 +359,17 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     shimmer.visibility = View.GONE
                     shimmer.stopShimmer()
+                }
+
+                // More button (⋮) click - show popup menu
+                btnMore.setOnClickListener {
+                    showTabOptionsPopup(tab, btnMore)
+                }
+
+                // Long press on item - show same popup menu
+                itemView.setOnLongClickListener {
+                    showTabOptionsPopup(tab, btnMore)
+                    true
                 }
 
                 itemView.setOnClickListener {
@@ -549,6 +567,44 @@ class MainActivity : AppCompatActivity() {
         return if (isLocal) "http://$url" else "https://$url"
     }
 
+    private fun showTabOptionsPopup(tab: Tab, anchorView: View) {
+        val index = tabs.indexOfFirst { it.id == tab.id }
+        if (index == -1) return
+
+        val popup = PopupMenu(this, anchorView)
+        val menu = popup.menu
+        menuInflater.inflate(R.menu.drawer_tab_menu, menu)
+
+        // Disable Move Up if first item, Move Down if last item
+        menu.findItem(R.id.action_move_up).isEnabled = index > 0
+        menu.findItem(R.id.action_move_down).isEnabled = index < tabs.size - 1
+        // Disable Delete if only one tab
+        menu.findItem(R.id.action_delete).isEnabled = tabs.size > 1
+
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_edit -> {
+                    showEditTabDialog(tab.id)
+                    true
+                }
+                R.id.action_delete -> {
+                    confirmDeleteTab(tab.id)
+                    true
+                }
+                R.id.action_move_up -> {
+                    moveTab(tabs.indexOfFirst { it.id == tab.id }, -1)
+                    true
+                }
+                R.id.action_move_down -> {
+                    moveTab(tabs.indexOfFirst { it.id == tab.id }, 1)
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
     private fun showTabOptions(tabId: String) {
         val index = tabs.indexOfFirst { it.id == tabId }
         if (index == -1) return
@@ -581,6 +637,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmDeleteTabInternal(tabId: String) {
+        // Prevent deleting the last remaining tab
+        if (tabs.size <= 1) {
+            toast("Keep at least one tab")
+            return
+        }
+
         val dialog = GlassDialog(this, R.layout.dialog_delete_confirm)
 
         dialog.btnDelete?.setOnClickListener {
@@ -615,6 +677,50 @@ class MainActivity : AppCompatActivity() {
             refreshTabsMenu()
             showTab(tab.id)
         }
+    }
+
+    private fun showResetDefaultsDialog() {
+        if (drawerLayout.isDrawerOpen(drawerPanel)) {
+            drawerLayout.closeDrawer(drawerPanel)
+            drawerLayout.postDelayed({ showResetDefaultsDialogInternal() }, 150)
+        } else {
+            showResetDefaultsDialogInternal()
+        }
+    }
+
+    private fun showResetDefaultsDialogInternal() {
+        val dialog = GlassDialog(this, R.layout.dialog_delete_confirm)
+
+        // Update dialog for reset confirmation
+        dialog.dialogTitle?.text = "Reset to Defaults"
+        dialog.messageText?.text = "This will restore the default tabs (Chat and CloudCLI) and remove all custom tabs. Continue?"
+
+        dialog.btnDelete?.setOnClickListener {
+            // Reset to defaults
+            val defaults = mutableListOf(
+                Tab(name = "Chat", url = "http://localhost:5173/models/chat", emoji = "💬"),
+                Tab(name = "CloudCLI", url = "http://localhost:4001", emoji = "☁️")
+            )
+
+            // Clean up existing WebViews
+            webViews.values.forEach { it.destroy() }
+            webViews.clear()
+            progressBars.clear()
+            errorShown.clear()
+
+            tabs.clear()
+            tabs.addAll(defaults)
+            tabManager.saveTabs(defaults)
+            refreshTabsMenu()
+
+            // Show first tab
+            showTab(defaults.first().id)
+            dialog.dismiss()
+            toast("Restored default tabs")
+        }
+
+        dialog.btnCancel?.setOnClickListener { dialog.dismiss() }
+        dialog.show()
     }
 
     private fun showEditTabDialog(tabId: String) {

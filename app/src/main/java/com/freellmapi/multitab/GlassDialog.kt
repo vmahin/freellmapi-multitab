@@ -37,6 +37,7 @@ open class GlassDialog @JvmOverloads constructor(
     var btnCancel: Button? = null
     var btnDelete: Button? = null
     var dialogTitle: TextView? = null
+    var messageText: TextView? = null
 
     init {
         // Apply dialog styling
@@ -91,6 +92,7 @@ open class GlassDialog @JvmOverloads constructor(
         btnCancel = findViewById<Button>(R.id.btn_cancel)
         btnDelete = findViewById<Button>(R.id.btn_delete)
         dialogTitle = findViewById<TextView>(R.id.dialogTitle)
+        messageText = findViewById<TextView>(R.id.messageText)
     }
 
     /** Check if a required view is available */
