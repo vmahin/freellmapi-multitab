@@ -79,7 +79,7 @@
     </style>
 
     <!-- Glass Dialog Theme -->
-    <style name="Theme.GlassDialog" parent="Theme.MaterialComponents.Dialog">
+    <style name="Theme.GlassDialog" parent="Theme.Material3.DayNight.Dialog">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowNoTitle">true</item>
