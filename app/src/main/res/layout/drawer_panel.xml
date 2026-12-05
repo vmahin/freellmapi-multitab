@@ -25,35 +25,19 @@
             android:layout_marginEnd="16dp"
             android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp"
-            android:background="#3A4A6B" />
+            android:background="#22FFFFFF" />
 
-        <!-- Tab List -->
+        <!-- Tab List with header -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/drawer_recycler"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
             android:clipToPadding="false"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp" />
-
-        <!-- Add URL Button -->
-        <Button
-            android:id="@+id/btn_add_tab"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_margin="12dp"
-            android:background="@drawable/drawer_add_button_bg"
-            android:text="Add URL"
-            android:textColor="@color/accent"
-            android:textSize="16sp"
-            android:fontFamily="sans-serif-medium"
-            android:gravity="center_vertical|center_horizontal"
-            android:drawableStart="@drawable/ic_tab_plus"
-            android:drawablePadding="12dp"
-            android:drawableTint="@color/accent"
-            android:insetLeft="0dp"
-            android:insetRight="0dp" />
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
 
         <!-- Footer with version -->
         <LinearLayout

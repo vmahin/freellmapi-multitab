@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.net.Uri
@@ -23,6 +24,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
@@ -144,7 +146,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var drawerPanel: View
     private lateinit var drawerRecyclerView: RecyclerView
-    private lateinit var btnAddTab: Button
     private lateinit var floatingToolbarContainer: FrameLayout
     private lateinit var toolbarBackdrop: View
     private lateinit var toolbarContent: LinearLayout
@@ -184,7 +185,6 @@ class MainActivity : AppCompatActivity() {
         drawerLayout = findViewById(R.id.drawerLayout)
         drawerPanel = findViewById(R.id.drawer_panel)
         drawerRecyclerView = findViewById(R.id.drawer_recycler)
-        btnAddTab = findViewById(R.id.btn_add_tab)
         floatingToolbarContainer = findViewById(R.id.floating_toolbar_container)
         toolbarBackdrop = findViewById(R.id.toolbar_backdrop)
         toolbarContent = findViewById(R.id.toolbar_content)
@@ -226,31 +226,34 @@ class MainActivity : AppCompatActivity() {
         drawerAdapter = DrawerAdapter()
         drawerRecyclerView.adapter = drawerAdapter
 
-        // "Add URL" button click
-        btnAddTab.setOnClickListener { showAddTabDialog() }
+        // Add item decoration for spacing (8dp vertical, 12dp horizontal margins)
+        val dp8 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics).toInt()
+        val dp4 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, resources.displayMetrics).toInt()
+        val dp12 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f, resources.displayMetrics).toInt()
 
-        // Drawer listener for blur animation and staggered item animation
+        drawerRecyclerView.addItemDecoration(object : RecyclerView.ItemDecoration() {
+            override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
+                val position = parent.getChildAdapterPosition(view)
+                if (position == 0) {
+                    // Header: no top margin, but 8dp bottom margin
+                    outRect.bottom = dp8
+                } else {
+                    // Tab items: 8dp vertical spacing
+                    outRect.top = dp4
+                    outRect.bottom = dp4
+                }
+                // 12dp horizontal margins
+                outRect.left = dp12
+                outRect.right = dp12
+            }
+        })
+
+        // "Add URL" button click (now handled by header click in adapter)
+
+        // Drawer listener for staggered item animation (no blur)
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
-                // Animate blur on main content (API 31+)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val blurRadius = slideOffset * currentBlurRadius
-                    if (blurRadius > 0) {
-                        val blurEffect = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
-                        mainContentView.setRenderEffect(blurEffect)
-
-                        // Start frame monitoring when drawer starts opening
-                        if (!isMonitoringFrames && blurRadius > 0) {
-                            isMonitoringFrames = true
-                            blurDrops = 0
-                            lastFrameTime = 0
-                            Choreographer.getInstance().postFrameCallback(frameCallback)
-                        }
-                    } else {
-                        mainContentView.setRenderEffect(null)
-                    }
-                }
-                // Scrim is handled by DrawerLayout automatically for API < 31
+                // No blur - just scrim handled by DrawerLayout
             }
 
             override fun onDrawerOpened(drawerView: View) {
@@ -258,11 +261,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onDrawerClosed(drawerView: View) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    mainContentView.setRenderEffect(null)
-                }
-                // Stop frame monitoring
-                isMonitoringFrames = false
+                // No blur to clear
             }
 
             override fun onDrawerStateChanged(newState: Int) {}
@@ -284,59 +283,45 @@ class MainActivity : AppCompatActivity() {
     // Drawer Adapter for RecyclerView
     private lateinit var drawerAdapter: DrawerAdapter
 
-    // Item types for adapter (defined outside inner class)
-    private sealed class DrawerItem {
-        data class TabItem(val index: Int) : DrawerItem()
-        object AddUrl : DrawerItem()
-    }
-
-    private inner class DrawerAdapter : RecyclerView.Adapter<DrawerAdapter.ViewHolder>() {
-
-        private val items: MutableList<DrawerItem> = mutableListOf()
+    private inner class DrawerAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         fun updateTabs() {
-            items.clear()
-            tabs.forEachIndexed { index, _ -> items.add(DrawerItem.TabItem(index)) }
-            items.add(DrawerItem.AddUrl)
             notifyDataSetChanged()
         }
 
         override fun getItemViewType(position: Int): Int {
-            return when (items[position]) {
-                is DrawerItem.TabItem -> 0
-                DrawerItem.AddUrl -> 1
-            }
+            return if (position == 0) 0 else 1
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+        override fun getItemCount(): Int = tabs.size + 1 // +1 for header
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             return if (viewType == 0) {
-                ViewHolder(layoutInflater.inflate(R.layout.drawer_item, parent, false))
+                HeaderViewHolder(layoutInflater.inflate(R.layout.drawer_add_url_header, parent, false))
             } else {
-                ViewHolder(layoutInflater.inflate(R.layout.drawer_item, parent, false).also {
-                    // Configure as Add URL button
-                    (it.findViewById<ImageView>(R.id.item_icon)).setImageResource(R.drawable.ic_tab_plus)
-                    it.findViewById<TextView>(R.id.item_title).text = "Add URL"
-                    it.setBackgroundResource(R.drawable.drawer_add_button_bg)
-                })
+                TabViewHolder(layoutInflater.inflate(R.layout.drawer_item, parent, false))
             }
         }
 
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            when (items[position]) {
-                is DrawerItem.TabItem -> {
-                    val index = (items[position] as DrawerItem.TabItem).index
-                    val tab = tabs[index]
-                    holder.bindTab(tab, index == tabs.indexOfFirst { it.id == currentTabId })
-                }
-                DrawerItem.AddUrl -> {
-                    // Already configured in onCreateViewHolder
-                }
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            if (position == 0) {
+                // Header - Add URL button
+                (holder as HeaderViewHolder).bind()
+            } else {
+                // Tab item
+                val index = position - 1
+                val tab = tabs[index]
+                (holder as TabViewHolder).bindTab(tab, index == tabs.indexOfFirst { it.id == currentTabId })
             }
         }
 
-        override fun getItemCount(): Int = items.size
+        inner class HeaderViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            fun bind() {
+                itemView.setOnClickListener { showAddTabDialog() }
+            }
+        }
 
-        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        inner class TabViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             private val icon: ImageView = view.findViewById(R.id.item_icon)
             private val title: TextView = view.findViewById(R.id.item_title)
             private val check: ImageView = view.findViewById(R.id.item_check)
@@ -358,7 +343,7 @@ class MainActivity : AppCompatActivity() {
                 check.visibility = if (isActive) View.VISIBLE else View.GONE
                 title.setTypeface(title.typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 title.setTextColor(if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent) else ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                itemView.setBackgroundResource(if (isActive) R.drawable.drawer_item_active else R.drawable.drawer_item_default)
+                itemView.setBackgroundResource(if (isActive) R.drawable.drawer_item_active else R.drawable.drawer_item_bg)
 
                 // Shimmer on active item (respect reduce animations)
                 if (isActive && isAnimationsEnabled()) {

@@ -1,24 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Soft glow shadow: accent_glow tint -->
-    <item android:top="2dp" android:left="1dp" android:right="1dp" android:bottom="-2dp">
+    <!-- Active tab background: #2A3B6B -->
+    <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/drawer_item_glow_shadow" />
-            <corners android:radius="28dp" />
-        </shape>
-    </item>
-    <!-- Fill: glass_fill_strong (16% white) -->
-    <item android:bottom="2dp">
-        <shape android:shape="rectangle">
-            <solid android:color="@color/drawer_item_active_bg" />
-            <corners android:radius="28dp" />
+            <solid android:color="#2A3B6B" />
+            <corners android:radius="16dp" />
         </shape>
     </item>
     <!-- Accent border: 1dp solid accent -->
-    <item android:bottom="2dp">
+    <item>
         <shape android:shape="rectangle">
-            <stroke android:width="1dp" android:color="@color/drawer_item_border" />
-            <corners android:radius="28dp" />
+            <stroke android:width="1dp" android:color="@color/accent" />
+            <corners android:radius="16dp" />
         </shape>
     </item>
     <!-- Top inner highlight -->
@@ -34,8 +27,8 @@
                 android:endColor="@android:color/transparent"
                 android:angle="270" />
             <corners
-                android:topLeftRadius="27dp"
-                android:topRightRadius="27dp"
+                android:topLeftRadius="15dp"
+                android:topRightRadius="15dp"
                 android:bottomLeftRadius="0dp"
                 android:bottomRightRadius="0dp" />
         </shape>

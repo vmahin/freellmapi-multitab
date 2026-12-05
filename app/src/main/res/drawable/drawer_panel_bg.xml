@@ -1,21 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Soft shadow (bottom/right): accent_glow tint -->
-    <item android:top="4dp" android:left="2dp" android:right="2dp" android:bottom="-4dp">
+    <!-- Panel background: gradient #E60F1B33 (top) to #F2121620 (bottom) -->
+    <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/drawer_item_glow_shadow" />
-            <corners android:radius="32dp" />
+            <gradient
+                android:type="linear"
+                android:startColor="#E60F1B33"
+                android:endColor="#F2121620"
+                android:angle="270" />
+            <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Glass fill: semi-transparent dark -->
-    <item android:bottom="2dp" android:right="1dp">
-        <shape android:shape="rectangle">
-            <solid android:color="@color/drawer_panel_bg" />
-            <corners android:radius="32dp" />
-        </shape>
-    </item>
-    <!-- Gradient stroke: 1dp, glass_border_top to glass_border_bottom, top to bottom -->
-    <item android:bottom="2dp" android:right="1dp">
+    <!-- Gradient stroke: 1dp, accent gradient top to bottom -->
+    <item>
         <shape android:shape="rectangle">
             <stroke android:width="1dp" />
             <gradient
@@ -23,10 +20,10 @@
                 android:startColor="@color/glass_border_top"
                 android:endColor="@color/glass_border_bottom"
                 android:angle="270" />
-            <corners android:radius="32dp" />
+            <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Top inner highlight: faint gradient from glass_highlight to transparent, ~40% height -->
+    <!-- Top inner highlight -->
     <item
         android:top="1dp"
         android:bottom="200dp"
@@ -39,8 +36,8 @@
                 android:endColor="@android:color/transparent"
                 android:angle="270" />
             <corners
-                android:topLeftRadius="31dp"
-                android:topRightRadius="31dp"
+                android:topLeftRadius="27dp"
+                android:topRightRadius="27dp"
                 android:bottomLeftRadius="0dp"
                 android:bottomRightRadius="0dp" />
         </shape>
