@@ -6,11 +6,13 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.provider.Settings
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
 import androidx.annotation.LayoutRes
 
 /**
@@ -19,12 +21,23 @@ import androidx.annotation.LayoutRes
  * - Centered glass_card container (32dp radius)
  * - Android 12+ (API 31+): Background blur radius 40 + FLAG_BLUR_BEHIND
  * - API < 31: 60% dim behind
+ *
+ * View properties are initialized after setContentView for null-safety.
  */
 open class GlassDialog @JvmOverloads constructor(
     context: Context,
     @LayoutRes private val layoutRes: Int,
     themeRes: Int = R.style.Theme_GlassDialog
 ) : Dialog(context, themeRes) {
+
+    // View references (nullable for safety)
+    var nameInput: EditText? = null
+    var urlInput: EditText? = null
+    var emojiInput: EditText? = null
+    var btnConfirm: Button? = null
+    var btnCancel: Button? = null
+    var btnDelete: Button? = null
+    var dialogTitle: TextView? = null
 
     init {
         // Apply dialog styling
@@ -34,7 +47,7 @@ open class GlassDialog @JvmOverloads constructor(
         val animationsEnabled = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
 
         window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0f) // We'll set dim/blur programmatically
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
@@ -52,18 +65,34 @@ open class GlassDialog @JvmOverloads constructor(
             }
         }
 
+        // Initialize view references AFTER setContentView
+        initViews()
+
         // Fade-in animation (respect reduce animations)
         if (animationsEnabled) {
             val fadeIn = android.view.animation.AnimationUtils.loadAnimation(context, android.R.anim.fade_in)
-            findViewById<View>(R.id.glass_card_container)?.startAnimation(fadeIn)
+            // Try multiple possible container IDs
+            findViewById<View>(R.id.glass_card_container)
+                ?.startAnimation(fadeIn)
+                ?: findViewById<View>(android.R.id.content)
+                ?.startAnimation(fadeIn)
         }
+    }
 
-        // Ensure the glass card container is centered and sized properly
-        findViewById<View>(R.id.glass_card_container)?.apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
+    /** Initialize view references after setContentView */
+    private fun initViews() {
+        nameInput = findViewById<EditText>(R.id.tabNameInput)
+        urlInput = findViewById<EditText>(R.id.tabUrlInput)
+        emojiInput = findViewById<EditText>(R.id.tabEmojiInput)
+        btnConfirm = findViewById<Button>(R.id.btn_confirm)
+        btnCancel = findViewById<Button>(R.id.btn_cancel)
+        btnDelete = findViewById<Button>(R.id.btn_delete)
+        dialogTitle = findViewById<TextView>(R.id.dialogTitle)
+    }
+
+    /** Check if a required view is available */
+    fun hasRequiredViews(): Boolean {
+        return nameInput != null && urlInput != null && emojiInput != null
+            && btnConfirm != null && btnCancel != null
     }
 }

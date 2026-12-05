@@ -504,20 +504,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAddTabDialog() {
         val dialog = GlassDialog(this, R.layout.dialog_tab_editor_glass)
-        val view = dialog.findViewById<View>(R.id.dialog_content)
-        val nameInput = view.findViewById<TextInputEditText>(R.id.tabNameInput)
-        val urlInput = view.findViewById<TextInputEditText>(R.id.tabUrlInput)
-        val emojiInput = view.findViewById<TextInputEditText>(R.id.tabEmojiInput)
-        val btnConfirm = view.findViewById<Button>(R.id.btn_confirm)
-        val btnCancel = view.findViewById<Button>(R.id.btn_cancel)
 
-        btnConfirm.setOnClickListener {
-            val name = nameInput.text?.toString()?.trim() ?: ""
-            var url = urlInput.text?.toString()?.trim() ?: ""
+        // Check if dialog has required views
+        if (!dialog.hasRequiredViews()) {
+            toast("Dialog layout error - missing required views")
+            return
+        }
+
+        dialog.btnConfirm?.setOnClickListener {
+            val name = dialog.nameInput?.text?.toString()?.trim() ?: ""
+            var url = dialog.urlInput?.text?.toString()?.trim() ?: ""
             if (name.isNotEmpty() && url.isNotEmpty()) {
                 url = normalizeUrl(url)
                 if (tabs.none { it.url == url }) {
-                    val newTab = Tab(name = name, url = url, emoji = emojiInput.text?.toString()?.trim())
+                    val newTab = Tab(name = name, url = url, emoji = dialog.emojiInput?.text?.toString()?.trim())
                     tabs.add(newTab)
                     tabManager.saveTabs(tabs)
                     refreshTabsMenu()
@@ -527,7 +527,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnCancel.setOnClickListener { dialog.dismiss() }
+        dialog.btnCancel?.setOnClickListener { dialog.dismiss() }
 
         dialog.show()
     }
@@ -562,11 +562,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmDeleteTab(tabId: String) {
         val dialog = GlassDialog(this, R.layout.dialog_delete_confirm)
-        val view = dialog.findViewById<View>(R.id.dialog_content)
-        val btnDelete = view.findViewById<Button>(R.id.btn_delete)
-        val btnCancel = view.findViewById<Button>(R.id.btn_cancel)
 
-        btnDelete.setOnClickListener {
+        dialog.btnDelete?.setOnClickListener {
             val index = tabs.indexOfFirst { it.id == tabId }
             if (index != -1) {
                 webViews[tabId]?.let { webContainer.removeView(it); it.destroy() }
@@ -584,7 +581,7 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
         }
 
-        btnCancel.setOnClickListener { dialog.dismiss() }
+        dialog.btnCancel?.setOnClickListener { dialog.dismiss() }
 
         dialog.show()
     }
@@ -606,23 +603,23 @@ class MainActivity : AppCompatActivity() {
         val tab = tabs[index]
 
         val dialog = GlassDialog(this, R.layout.dialog_tab_editor_glass)
-        val view = dialog.findViewById<View>(R.id.dialog_content)
-        val nameInput = view.findViewById<TextInputEditText>(R.id.tabNameInput)
-        val urlInput = view.findViewById<TextInputEditText>(R.id.tabUrlInput)
-        val emojiInput = view.findViewById<TextInputEditText>(R.id.tabEmojiInput)
-        val btnConfirm = view.findViewById<Button>(R.id.btn_confirm)
-        val btnCancel = view.findViewById<Button>(R.id.btn_cancel)
 
-        nameInput.setText(tab.name)
-        urlInput.setText(tab.url)
-        emojiInput.setText(tab.emoji ?: "")
-        btnConfirm.setText("Save")
+        if (!dialog.hasRequiredViews()) {
+            toast("Dialog layout error - missing required views")
+            return
+        }
 
-        btnConfirm.setOnClickListener {
-            val newName = nameInput.text?.toString()?.trim() ?: ""
-            var newUrl = normalizeUrl(urlInput.text?.toString()?.trim() ?: "")
+        dialog.dialogTitle?.text = "Edit Tab"
+        dialog.nameInput?.setText(tab.name)
+        dialog.urlInput?.setText(tab.url)
+        dialog.emojiInput?.setText(tab.emoji ?: "")
+        dialog.btnConfirm?.setText("Save")
+
+        dialog.btnConfirm?.setOnClickListener {
+            val newName = dialog.nameInput?.text?.toString()?.trim() ?: ""
+            var newUrl = normalizeUrl(dialog.urlInput?.text?.toString()?.trim() ?: "")
             if (newName.isNotEmpty() && newUrl.isNotEmpty()) {
-                val updated = tab.copy(name = newName, url = newUrl, emoji = emojiInput.text?.toString()?.trim())
+                val updated = tab.copy(name = newName, url = newUrl, emoji = dialog.emojiInput?.text?.toString()?.trim())
                 tabs[index] = updated
                 tabManager.saveTabs(tabs)
                 if (tab.url != newUrl) webViews[tabId]?.loadUrl(newUrl)
@@ -632,7 +629,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnCancel.setOnClickListener { dialog.dismiss() }
+        dialog.btnCancel?.setOnClickListener { dialog.dismiss() }
 
         dialog.show()
     }
