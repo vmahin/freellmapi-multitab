@@ -929,7 +929,7 @@ class MainActivity : AppCompatActivity() {
             val newEmoji = dialog.emojiInput?.text?.toString()?.trim() ?: ""
             setFieldError(dialog.nameInput, null)
             setFieldError(dialog.urlInput, null)
-            val result = editTabFromInput(currentIndex, tabId, newName, rawUrl, newEmoji)
+            val result = editTabFromInput(currentIndex, newName, rawUrl, newEmoji)
             when (result.first) {
                 null -> {
                     if (result.second) {
@@ -956,7 +956,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Rust first, Kotlin fallback second. Returns (errorCode or null, urlChanged). */
-    private fun editTabFromInput(index: Int, tabId: String, name: String, rawUrl: String, emoji: String): Pair<String?, Boolean> {
+    private fun editTabFromInput(index: Int, name: String, rawUrl: String, emoji: String): Pair<String?, Boolean> {
         if (index !in tabs.indices) return "invalid" to false
         if (RustCore.available) {
             try {
@@ -1028,7 +1028,7 @@ class MainActivity : AppCompatActivity() {
             loadFresh(tabId)
             return
         }
-        val (error, urlChanged) = editTabFromInput(index, tabId, tab.name, normalized, tab.emoji ?: "")
+        val (error, urlChanged) = editTabFromInput(index, tab.name, normalized, tab.emoji ?: "")
         if (error != null) {
             toast(if (error == "duplicate") "This URL is already added" else "Could not update tab")
             return
@@ -1423,12 +1423,12 @@ class MainActivity : AppCompatActivity() {
             when {
                 url.startsWith("blob:") -> saveBlob(wv, url, disp, mime)
                 url.startsWith("data:") -> saveDataUrl(tabId, url)
-                else -> downloadWithManager(wv, tabId, url, ua, disp, mime)
+                else -> downloadWithManager(tabId, url, ua, disp, mime)
             }
         }
     }
 
-    private fun downloadWithManager(wv: WebView, tabId: String, url: String, ua: String?, disp: String?, mime: String?) {
+    private fun downloadWithManager(tabId: String, url: String, ua: String?, disp: String?, mime: String?) {
         if (!isDownloadAllowed(tabId)) {
             toast("Download blocked")
             return

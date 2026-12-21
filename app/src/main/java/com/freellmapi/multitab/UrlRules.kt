@@ -213,7 +213,6 @@ object UrlRules {
     fun decodeDataUrlFallback(url: String): ByteArray {
         val comma = url.indexOf(',')
         require(comma >= 0) { "Invalid data URL" }
-        val header = url.substring(0, comma)
         val payload = url.substring(comma + 1)
         val meta = JSONObject(parseDataUrlMetaFallback(url))
         if (meta.optBoolean("isBase64")) {
