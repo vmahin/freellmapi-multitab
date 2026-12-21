@@ -9,6 +9,16 @@ class TabManager(context: Context) {
 
     fun getTabs(): MutableList<Tab> {
         val jsonStr = prefs.getString("tabs_list", null)
+        if (RustCore.available) {
+            try {
+                val canonical = RustCore.tabsFromJson(jsonStr)
+                val tabs = parseArray(JSONArray(canonical))
+                if (jsonStr == null) saveTabs(tabs)
+                return tabs
+            } catch (_: Throwable) {
+                // Fall back to the original Kotlin implementation.
+            }
+        }
         if (jsonStr == null) {
             val defaults = mutableListOf(
                 Tab(name = "Chat", url = "http://localhost:5173/models/chat", emoji = "💬"),
@@ -17,8 +27,11 @@ class TabManager(context: Context) {
             saveTabs(defaults)
             return defaults
         }
+        return parseArray(JSONArray(jsonStr))
+    }
+
+    private fun parseArray(array: JSONArray): MutableList<Tab> {
         val tabs = mutableListOf<Tab>()
-        val array = JSONArray(jsonStr)
         for (i in 0 until array.length()) {
             tabs.add(Tab.fromJson(array.getJSONObject(i)))
         }
@@ -28,7 +41,16 @@ class TabManager(context: Context) {
     fun saveTabs(tabs: List<Tab>) {
         val array = JSONArray()
         tabs.forEach { array.put(it.toJson()) }
-        prefs.edit().putString("tabs_list", array.toString()).apply()
+        val json = if (RustCore.available) {
+            try {
+                RustCore.tabsToJson(array.toString())
+            } catch (_: Throwable) {
+                array.toString()
+            }
+        } else {
+            array.toString()
+        }
+        prefs.edit().putString("tabs_list", json).apply()
     }
 
     fun getLastActiveTabId(): String? {

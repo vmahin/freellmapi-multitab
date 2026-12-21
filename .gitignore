@@ -32,3 +32,6 @@ captures/
 # OS
 .DS_Store
 Thumbs.db
+# Rust
+rust/target/
+app/src/main/jniLibs/

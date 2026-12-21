@@ -1,0 +1,14 @@
+[package]
+name = "freellmapi-core-jni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "freellmapi_core_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+freellmapi-core = { path = "../freellmapi-core" }
+jni = "0.21"
+serde_json = { version = "1", features = ["preserve_order"] }

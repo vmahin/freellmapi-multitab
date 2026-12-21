@@ -541,11 +541,32 @@ class MainActivity : AppCompatActivity() {
 
         dialog.btnConfirm?.setOnClickListener {
             val name = dialog.nameInput?.text?.toString()?.trim() ?: ""
-            var url = dialog.urlInput?.text?.toString()?.trim() ?: ""
-            if (name.isNotEmpty() && url.isNotEmpty()) {
-                url = normalizeUrl(url)
-                if (tabs.none { it.url == url }) {
-                    val newTab = Tab(name = name, url = url, emoji = dialog.emojiInput?.text?.toString()?.trim())
+            val url = dialog.urlInput?.text?.toString()?.trim() ?: ""
+            val emoji = dialog.emojiInput?.text?.toString()?.trim() ?: ""
+            if (RustCore.available) {
+                try {
+                    val result = JSONObject(RustCore.addTab(tabsToJsonString(), name, url, emoji))
+                    if (result.optBoolean("ok")) {
+                        val newTab = Tab.fromJson(result.getJSONObject("tab"))
+                        val updated = parseTabsJson(result.getJSONArray("tabs"))
+                        tabs.clear(); tabs.addAll(updated)
+                        tabManager.saveTabs(tabs)
+                        refreshTabsMenu()
+                        showTab(newTab.id)
+                        dialog.dismiss()
+                    } else if (result.optString("error") == "duplicate") {
+                        toast("Duplicate URL")
+                    }
+                    return@setOnClickListener
+                } catch (_: Throwable) {
+                    // Fall back to the original Kotlin implementation.
+                }
+            }
+            var normalizedUrl = url
+            if (name.isNotEmpty() && normalizedUrl.isNotEmpty()) {
+                normalizedUrl = normalizeUrl(normalizedUrl)
+                if (tabs.none { it.url == normalizedUrl }) {
+                    val newTab = Tab(name = name, url = normalizedUrl, emoji = emoji)
                     tabs.add(newTab)
                     tabManager.saveTabs(tabs)
                     refreshTabsMenu()
@@ -561,6 +582,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun normalizeUrl(url: String): String {
+        if (RustCore.available) {
+            try {
+                return RustCore.normalizeUrl(url)
+            } catch (_: Throwable) {
+                // Fall back to the original Kotlin implementation.
+            }
+        }
         if (url.startsWith("http://") || url.startsWith("https://")) return url
         val clean = url.substringBefore("/")
         val isLocal = clean.startsWith("localhost") || clean.startsWith("127.0.0.1") || clean.matches(Regex("^[0-9.]+(?::[0-9]+)?$"))
@@ -648,12 +676,28 @@ class MainActivity : AppCompatActivity() {
         dialog.btnDelete?.setOnClickListener {
             val index = tabs.indexOfFirst { it.id == tabId }
             if (index != -1) {
-                webViews[tabId]?.let { webContainer.removeView(it); it.destroy() }
-                webViews.remove(tabId)
-                progressBars[tabId]?.let { webContainer.removeView(it) }
-                progressBars.remove(tabId)
-                errorShown.remove(tabId)
-
+                if (RustCore.available) {
+                    try {
+                        val result = JSONObject(RustCore.deleteTab(tabsToJsonString(), index, currentTabId))
+                        if (result.optBoolean("ok")) {
+                            cleanupWebView(tabId)
+                            tabs.clear(); tabs.addAll(parseTabsJson(result.getJSONArray("tabs")))
+                            tabManager.saveTabs(tabs)
+                            refreshTabsMenu()
+                            val next = if (result.isNull("nextActiveTabId")) null else result.getString("nextActiveTabId")
+                            if (next != null) showTab(next)
+                            dialog.dismiss()
+                            return@setOnClickListener
+                        } else if (result.optString("error") == "last") {
+                            toast("Keep at least one tab")
+                        }
+                        dialog.dismiss()
+                        return@setOnClickListener
+                    } catch (_: Throwable) {
+                        // Fall back to the original Kotlin implementation.
+                    }
+                }
+                cleanupWebView(tabId)
                 tabs.removeAt(index)
                 tabManager.saveTabs(tabs)
                 refreshTabsMenu()
@@ -668,7 +712,43 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun cleanupWebView(tabId: String) {
+        webViews[tabId]?.let { webContainer.removeView(it); it.destroy() }
+        webViews.remove(tabId)
+        progressBars[tabId]?.let { webContainer.removeView(it) }
+        progressBars.remove(tabId)
+        errorShown.remove(tabId)
+    }
+
+    private fun tabsToJsonString(): String {
+        val array = JSONArray()
+        tabs.forEach { array.put(it.toJson()) }
+        return array.toString()
+    }
+
+    private fun parseTabsJson(array: JSONArray): MutableList<Tab> {
+        val result = mutableListOf<Tab>()
+        for (i in 0 until array.length()) {
+            result.add(Tab.fromJson(array.getJSONObject(i)))
+        }
+        return result
+    }
+
     private fun moveTab(index: Int, direction: Int) {
+        if (RustCore.available) {
+            try {
+                val result = JSONObject(RustCore.moveTab(tabsToJsonString(), index, direction))
+                if (result.optBoolean("ok")) {
+                    tabs.clear(); tabs.addAll(parseTabsJson(result.getJSONArray("tabs")))
+                    tabManager.saveTabs(tabs)
+                    refreshTabsMenu()
+                    showTab(tabs[result.getInt("newIndex")].id)
+                }
+                return
+            } catch (_: Throwable) {
+                // Fall back to the original Kotlin implementation.
+            }
+        }
         val newIndex = index + direction
         if (newIndex in tabs.indices) {
             val tab = tabs.removeAt(index)
@@ -757,9 +837,28 @@ class MainActivity : AppCompatActivity() {
 
         dialog.btnConfirm?.setOnClickListener {
             val newName = dialog.nameInput?.text?.toString()?.trim() ?: ""
-            var newUrl = normalizeUrl(dialog.urlInput?.text?.toString()?.trim() ?: "")
+            val rawUrl = dialog.urlInput?.text?.toString()?.trim() ?: ""
+            val newEmoji = dialog.emojiInput?.text?.toString()?.trim() ?: ""
+            if (RustCore.available) {
+                try {
+                    val result = JSONObject(RustCore.editTab(tabsToJsonString(), index, newName, rawUrl, newEmoji))
+                    if (result.optBoolean("ok")) {
+                        val updated = Tab.fromJson(result.getJSONObject("tab"))
+                        tabs.clear(); tabs.addAll(parseTabsJson(result.getJSONArray("tabs")))
+                        tabManager.saveTabs(tabs)
+                        if (result.optBoolean("urlChanged")) webViews[tabId]?.loadUrl(updated.url)
+                        refreshTabsMenu()
+                        showTab(tabId)
+                        dialog.dismiss()
+                    }
+                    return@setOnClickListener
+                } catch (_: Throwable) {
+                    // Fall back to the original Kotlin implementation.
+                }
+            }
+            val newUrl = normalizeUrl(rawUrl)
             if (newName.isNotEmpty() && newUrl.isNotEmpty()) {
-                val updated = tab.copy(name = newName, url = newUrl, emoji = dialog.emojiInput?.text?.toString()?.trim())
+                val updated = tab.copy(name = newName, url = newUrl, emoji = newEmoji)
                 tabs[index] = updated
                 tabManager.saveTabs(tabs)
                 if (tab.url != newUrl) webViews[tabId]?.loadUrl(newUrl)
@@ -1006,8 +1105,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveDataUrl(url: String) {
         try {
-            val comma = url.indexOf(',')
-            val bytes = Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+            val bytes = if (RustCore.available) {
+                RustCore.decodeDataUrl(url)
+            } else {
+                val comma = url.indexOf(',')
+                Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+            }
             writeAndToast(bytes, "download", "application/octet-stream")
         } catch (e: Exception) { toast("Failed") }
     }
