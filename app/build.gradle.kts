@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,9 +7,11 @@ plugins {
 
 // Release signing comes from environment variables or a gitignored keystore.properties
 // at the repo root. When none are present the release build is left unsigned.
-val signingProps = java.util.Properties().apply {
-    val file = rootProject.file("keystore.properties")
-    if (file.exists()) file.inputStream().use { load(it) }
+// Note: `java.util.Properties()` cannot be written inline here — `java` resolves to
+// Gradle's java extension inside a Kotlin build script — so import Properties.
+val signingProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.exists()) propsFile.inputStream().use { load(it) }
 }
 
 fun signingValue(envName: String, propName: String): String? =
