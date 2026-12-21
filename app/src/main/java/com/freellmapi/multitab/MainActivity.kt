@@ -1444,11 +1444,11 @@ class MainActivity : AppCompatActivity() {
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
             }
             val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
-            dm?.let { registerDownloadReceiver(it, it.enqueue(req), name) }
+            dm?.let { registerDownloadReceiver(it.enqueue(req), name) }
         }
     }
 
-    private fun registerDownloadReceiver(dm: DownloadManager, id: Long, name: String) {
+    private fun registerDownloadReceiver(id: Long, name: String) {
         unregisterDownloadReceiver()
         downloadReceiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
