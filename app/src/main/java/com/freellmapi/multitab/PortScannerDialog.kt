@@ -152,7 +152,18 @@ class PortScannerDialog(
                 url.text = svc.url
                 val latency = svc.latencyMs?.let { "${it}ms" } ?: "—"
                 val status = svc.httpStatus?.let { "HTTP $it" } ?: "TCP"
-                meta.text = "$latency · $status${svc.server?.let { " · $it" } ?: ""}"
+                // Only append fields that actually have a value; a JSON null must never
+                // render as the literal text "null".
+                val server = svc.server?.takeIf { it.isNotBlank() }
+                meta.text = buildString {
+                    append(latency)
+                    append(" · ")
+                    append(status)
+                    if (server != null) {
+                        append(" · ")
+                        append(server)
+                    }
+                }
 
                 if (mode == Mode.REPLACE) {
                     action.text = "Use URL"

@@ -32,6 +32,11 @@ class ShimmerView @JvmOverloads constructor(
     init {
         setWillNotDraw(false)
         visibility = View.GONE
+        // Decorative only: never take touches away from the row, and never intercept
+        // the row's hit testing or focus while it is visible.
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     override fun onDraw(canvas: Canvas) {

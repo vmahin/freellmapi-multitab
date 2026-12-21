@@ -51,15 +51,15 @@ object PortScanner {
         companion object {
             fun fromJson(o: JSONObject): Service {
                 return Service(
-                    host = o.optString("host"),
-                    port = o.optInt("port", 0),
-                    url = o.optString("url"),
-                    name = o.optString("name").ifEmpty { o.optString("url") },
-                    emoji = o.optString("emoji"),
-                    latencyMs = if (o.isNull("latencyMs")) null else o.optLong("latencyMs"),
-                    httpStatus = if (o.isNull("httpStatus")) null else o.optInt("httpStatus"),
-                    title = o.optString("title").takeIf { it.isNotEmpty() },
-                    server = o.optString("server").takeIf { it.isNotEmpty() },
+                    host = o.optNonNullString("host").orEmpty(),
+                    port = o.optNullableInt("port") ?: 0,
+                    url = o.optNonNullString("url").orEmpty(),
+                    name = o.optNonNullString("name") ?: o.optNonNullString("url").orEmpty(),
+                    emoji = o.optNonNullString("emoji").orEmpty(),
+                    latencyMs = o.optNullableLong("latencyMs"),
+                    httpStatus = o.optNullableInt("httpStatus"),
+                    title = o.optNonNullString("title"),
+                    server = o.optNonNullString("server"),
                     alreadyAdded = o.optBoolean("alreadyAdded", false)
                 )
             }

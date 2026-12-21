@@ -31,7 +31,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -216,6 +215,9 @@ class MainActivity : AppCompatActivity() {
         drawerRecyclerView.layoutManager = LinearLayoutManager(this)
         drawerAdapter = DrawerAdapter()
         drawerRecyclerView.adapter = drawerAdapter
+        // Health updates arrive in bursts; change animations cross-fade rows and can
+        // interrupt ShimmerView/alpha state, so keep item updates instant.
+        drawerRecyclerView.itemAnimator = null
 
         // Vertical spacing between items plus the single 12dp horizontal gutter.
         val dp8 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics).toInt()
@@ -241,14 +243,15 @@ class MainActivity : AppCompatActivity() {
             showResetDefaultsDialog()
         }
 
-        // Drawer listener: staggered item animation and refresh health on open
+        // Drawer listener: refresh health on open.
+        // No staggered fade-in here: setting alpha=0 on rows in onDrawerOpened raced with
+        // rebound rows and left tab items permanently invisible.
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
                 // Scrim handled by DrawerLayout
             }
 
             override fun onDrawerOpened(drawerView: View) {
-                animateDrawerItemsIn()
                 runHealthChecks()
             }
 
@@ -328,6 +331,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            // Rows always render as plain, fully visible content (no lingering alpha/translation).
+            resetRowPresentation(holder.itemView)
             if (position == 0) {
                 (holder as HeaderViewHolder).bind()
             } else {
@@ -335,6 +340,16 @@ class MainActivity : AppCompatActivity() {
                 val tab = tabs.getOrNull(index) ?: return
                 (holder as TabViewHolder).bindTab(tab, tab.id == currentTabId)
             }
+        }
+
+        override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
+            super.onViewAttachedToWindow(holder)
+            resetRowPresentation(holder.itemView)
+        }
+
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            resetRowPresentation(holder.itemView)
+            super.onViewRecycled(holder)
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
@@ -472,30 +487,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun animateDrawerItemsIn() {
-        val animationsEnabled = isAnimationsEnabled()
-
-        drawerRecyclerView.layoutManager?.let { _ ->
-            for (i in 0 until drawerAdapter.itemCount) {
-                val vh = drawerRecyclerView.findViewHolderForAdapterPosition(i)
-                vh?.itemView?.let { view ->
-                    if (animationsEnabled) {
-                        view.alpha = 0f
-                        view.translationX = -50f
-                        view.animate()
-                            .alpha(1f)
-                            .translationX(0f)
-                            .setDuration(300)
-                            .setStartDelay(i * 40L)
-                            .setInterpolator(AccelerateDecelerateInterpolator())
-                            .start()
-                    } else {
-                        view.alpha = 1f
-                        view.translationX = 0f
-                    }
-                }
-            }
-        }
+    /** Rows must always render plainly; nothing here may leave alpha/translation set. */
+    private fun resetRowPresentation(view: View) {
+        view.animate().cancel()
+        view.alpha = 1f
+        view.translationX = 0f
+        view.visibility = View.VISIBLE
     }
 
     private fun reloadCurrentTab() {
@@ -653,7 +650,7 @@ class MainActivity : AppCompatActivity() {
                     refreshTabsMenu()
                     return null to newTab.id
                 }
-                val err = result.optString("error").ifEmpty { "invalid" }
+                val err = result.optNonNullString("error") ?: "invalid"
                 return err to null
             } catch (_: Throwable) {
                 // Fall back to the original Kotlin implementation.
@@ -743,11 +740,11 @@ class MainActivity : AppCompatActivity() {
                             tabs.clear(); tabs.addAll(parseTabsJson(result.getJSONArray("tabs")))
                             tabManager.saveTabs(tabs)
                             refreshTabsMenu()
-                            val next = if (result.isNull("nextActiveTabId")) null else result.getString("nextActiveTabId")
+                            val next = result.optNonNullString("nextActiveTabId")
                             if (next != null) showTab(next)
                             dialog.dismiss()
                             return@setOnClickListener
-                        } else if (result.optString("error") == "last") {
+                        } else if (result.optNonNullString("error") == "last") {
                             toast("Keep at least one tab")
                         }
                         dialog.dismiss()
@@ -968,7 +965,7 @@ class MainActivity : AppCompatActivity() {
                     refreshTabsMenu()
                     return null to result.optBoolean("urlChanged")
                 }
-                val err = result.optString("error").ifEmpty { "invalid" }
+                val err = result.optNonNullString("error") ?: "invalid"
                 return err to false
             } catch (_: Throwable) {
                 // Fall back to the original Kotlin implementation.
@@ -1060,7 +1057,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyInsetsFallback() {
         root.setOnApplyWindowInsetsListener { _, insets ->
-            if (insets == null) return@setOnApplyWindowInsetsListener insets
             val bars: Insets
             val ime: Insets
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1486,7 +1482,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val meta = CoreBridge.parseDataUrlMeta(url)
-        val mime = meta.optString("mime").takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        val mime = meta.optNonNullString("mime") ?: "application/octet-stream"
         ioExecutor.execute {
             try {
                 val bytes = CoreBridge.decodeDataUrl(url)

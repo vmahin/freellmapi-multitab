@@ -42,21 +42,19 @@ object Health {
 
         companion object {
             fun fromJson(o: JSONObject, requireTab: Boolean): Result? {
-                val url = o.optString("url")
-                if (url.isEmpty()) return null
-                if (requireTab && o.optString("tabId").isEmpty()) return null
-                val host = o.optString("host")
-                val port = o.optInt("port", 0)
+                val url = o.optNonNullString("url") ?: return null
+                val tabId = o.optNonNullString("tabId")
+                if (requireTab && tabId.isNullOrEmpty()) return null
                 return Result(
-                    tabId = if (requireTab) o.optString("tabId") else null,
-                    name = if (requireTab) o.optString("name") else null,
+                    tabId = if (requireTab) tabId else null,
+                    name = if (requireTab) o.optNonNullString("name") else null,
                     url = url,
-                    host = host,
-                    port = port,
+                    host = o.optNonNullString("host").orEmpty(),
+                    port = o.optNullableInt("port") ?: 0,
                     reachable = o.optBoolean("reachable", false),
-                    latencyMs = if (o.isNull("latencyMs")) null else o.optLong("latencyMs"),
-                    httpStatus = if (o.isNull("httpStatus")) null else o.optInt("httpStatus"),
-                    error = if (o.isNull("error")) null else o.optString("error")
+                    latencyMs = o.optNullableLong("latencyMs"),
+                    httpStatus = o.optNullableInt("httpStatus"),
+                    error = o.optNonNullString("error")
                 )
             }
         }
@@ -103,9 +101,9 @@ object Health {
             val tabs = JSONArray(tabsJson)
             for (i in 0 until tabs.length()) {
                 val tab = tabs.optJSONObject(i) ?: continue
-                val url = tab.optString("url")
+                val url = tab.optNonNullString("url") ?: continue
                 if (url.isEmpty()) continue
-                val res = probe(tab.optString("id"), tab.optString("name"), url, timeoutMs)
+                val res = probe(tab.optNonNullString("id") ?: "", tab.optNonNullString("name") ?: "", url, timeoutMs)
                 array.put(res.toJson(withTab = true))
             }
         } catch (_: Throwable) {

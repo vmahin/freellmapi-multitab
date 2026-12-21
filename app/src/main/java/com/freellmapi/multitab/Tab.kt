@@ -47,7 +47,8 @@ data class Tab(
                 id = json.getString("id"),
                 name = json.getString("name"),
                 url = json.getString("url"),
-                emoji = json.optString("emoji").takeIf { it.isNotEmpty() }
+                // optNonNullString: Android's optString() turns a JSON null into "null".
+                emoji = json.optNonNullString("emoji")
             )
         }
     }

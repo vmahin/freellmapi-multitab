@@ -167,7 +167,7 @@ object UrlRules {
             val arr = JSONArray(tabsJson)
             val out = mutableSetOf<String>()
             for (i in 0 until arr.length()) {
-                val url = arr.getJSONObject(i).optString("url")
+                val url = arr.getJSONObject(i).optNonNullString("url").orEmpty()
                 parseHostPort(url)?.first?.trim('[', ']')?.let { out.add(it) }
             }
             out
