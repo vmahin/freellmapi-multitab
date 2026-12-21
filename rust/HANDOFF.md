@@ -58,7 +58,7 @@ Notes:
 <｜DSML｜ parameter name="content" string="true"># Handoff
 
 ## State
-The Rust core is built and verified; nothing is pushed.
+Released. `v1.1.0` is published on GitHub with the APK.
 
 - `rust/freellmapi-core` — pure port (tabs, JSON, URL normalization, add/edit/delete/move,
   initial tab, data URL decode) with 11 unit tests, clippy clean, fmt clean.
@@ -71,14 +71,18 @@ The Rust core is built and verified; nothing is pushed.
 - CI: both workflows install NDK 28.0.13004108 + cargo-ndk, test the Rust crate, build the `.so`
   into `app/src/main/jniLibs`, then assemble the APK.
 
-## Not done
-- No APK was built on this machine (no Android SDK/NDK, no display). CI builds it.
-- No commit, push, or visibility change. The earlier request carried a plaintext GitHub PAT in a
-  command and was blocked by auto mode; publishing needs the user's secure auth (`gh auth login`
-  or a credential helper) and their explicit go-ahead.
+## Release
+- `main` at `144cfad` (version 1.1, versionCode 2).
+- Tag `v1.1.0` → Release workflow run 50887487074, success.
+- https://github.com/vmahin/freellmapi-multitab/releases/tag/v1.1.0
+  (`app-debug.apk`, 8.6 MB)
+- Repo `vmahin/freellmapi-multitab` is **public**.
+- Build workflow run 50886463825 (Rust test → cargo-ndk → Gradle) succeeded before the release.
+- GitHub auth: `gh` 2.108.0 installed at `/opt/gh/bin/gh`, logged in as `vmahin` (expiring token,
+  auto-refreshed). Note: git < 2.46 cannot mark the token non-cacheable; gh warns about it.
 
 ## Next
-1. Push the branch and watch the Build workflow (Rust test → cargo-ndk → Gradle APK).
-2. Install `app-debug.apk` on the device and check: first launch shows the defaults, add/edit/
+1. Install `app-debug.apk` on the device and check: first launch shows the defaults, add/edit/
    delete/reorder, rotation, and a `data:` download.
-3. After that, decide the GitHub visibility change with secure credentials.
+2. If a behavior differs, update `rust/RULES.md` (`rust-anything rules` from the repo root) before
+   changing code.
