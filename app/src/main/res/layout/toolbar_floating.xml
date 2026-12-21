@@ -7,11 +7,12 @@
     android:layout_marginEnd="12dp"
     android:layout_marginTop="8dp"
     android:background="@drawable/toolbar_pill_floating"
+    android:clipToOutline="true"
     android:elevation="6dp"
     android:outlineAmbientShadowColor="@color/toolbar_shadow_color"
     android:outlineSpotShadowColor="@color/toolbar_shadow_color">
 
-    <!-- Backdrop for blur (API 31+) - same size as container, behind content -->
+    <!-- Translucent backdrop (no blur; keeps text legible over web content) -->
     <View
         android:id="@+id/toolbar_backdrop"
         android:layout_width="match_parent"
@@ -76,11 +77,12 @@
         android:layout_width="match_parent"
         android:layout_height="2dp"
         android:layout_gravity="bottom"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="8dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
         android:layout_marginBottom="2dp"
         android:background="@drawable/toolbar_progress_line"
         android:scaleX="0"
+        android:transformPivotX="0dp"
         android:visibility="gone" />
 
 </FrameLayout>

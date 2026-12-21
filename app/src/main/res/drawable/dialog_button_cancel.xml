@@ -1,36 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Cancel button: glass pill, 1dp stroke, top hairline -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Plain glass pill -->
+    <!-- Fill -->
     <item>
         <shape android:shape="rectangle">
             <solid android:color="#26FFFFFF" />
             <corners android:radius="24dp" />
         </shape>
     </item>
-    <!-- Subtle stroke -->
+    <!-- 1dp solid stroke -->
     <item>
         <shape android:shape="rectangle">
-            <stroke android:width="1dp" />
-            <gradient
-                android:type="linear"
-                android:startColor="#1AFFFFFF"
-                android:endColor="#05FFFFFF"
-                android:angle="270" />
+            <stroke android:width="1dp" android:color="#33FFFFFF" />
             <corners android:radius="24dp" />
         </shape>
     </item>
-    <!-- Top inner highlight -->
-    <item
-        android:top="1dp"
-        android:bottom="200dp"
-        android:left="1dp"
-        android:right="1dp">
+    <!-- Top hairline highlight -->
+    <item android:gravity="top" android:height="1dp" android:left="1dp" android:right="1dp">
         <shape android:shape="rectangle">
-            <gradient
-                android:type="linear"
-                android:startColor="#22FFFFFF"
-                android:endColor="@android:color/transparent"
-                android:angle="270" />
+            <solid android:color="#22FFFFFF" />
             <corners
                 android:topLeftRadius="23dp"
                 android:topRightRadius="23dp"

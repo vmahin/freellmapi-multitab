@@ -14,19 +14,19 @@
         android:background="@drawable/glass_card_32dp"
         android:clipToOutline="true"
         android:orientation="vertical"
-        android:padding="32dp">
+        android:padding="28dp">
 
         <!-- Large cloud-off icon in glass circle with glow -->
         <ImageView
-            android:layout_width="96dp"
-            android:layout_height="96dp"
+            android:layout_width="88dp"
+            android:layout_height="88dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="24dp"
+            android:layout_marginBottom="20dp"
             android:background="@drawable/logo_glow_ring"
-            android:src="@drawable/ic_cloud_off"
-            android:padding="24dp"
+            android:contentDescription="@string/app_name"
+            android:padding="22dp"
             android:scaleType="centerInside"
-            android:contentDescription="@string/app_name" />
+            android:src="@drawable/ic_cloud_off" />
 
         <!-- Title -->
         <TextView
@@ -34,12 +34,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="12dp"
+            android:gravity="center"
             android:text="Can't reach Chat"
             android:textColor="@color/text_primary"
             android:textSize="22sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="16dp"
-            android:gravity="center" />
+            android:textStyle="bold" />
 
         <!-- URL chip (monospace glass pill) -->
         <TextView
@@ -47,47 +47,104 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="10dp"
             android:background="@drawable/glass_pill"
+            android:ellipsize="middle"
+            android:fontFamily="monospace"
+            android:maxLines="1"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
             android:paddingTop="8dp"
             android:paddingBottom="8dp"
-            android:text="http://localhost:5173/models/chat"
+            android:text="http://172.28.2.2:3001/models/chat"
             android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:fontFamily="monospace"
-            android:maxLines="1"
-            android:ellipsize="middle" />
+            android:textSize="14sp" />
 
-        <!-- Hint -->
+        <!-- Reason chip (error description / HTTP status), hidden when empty -->
         <TextView
+            android:id="@+id/errorReason"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:text="Make sure the server is running on your phone"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/glass_pill"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:maxLines="3"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
             android:textColor="@color/text_secondary"
-            android:textSize="14sp"
-            android:layout_marginBottom="24dp"
-            android:gravity="center" />
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- Hint -->
+        <TextView
+            android:id="@+id/errorHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="20dp"
+            android:gravity="center"
+            android:text="Make sure the server is running and reachable"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
 
         <!-- Retry button (accent gradient pill) -->
         <Button
             android:id="@+id/btn_retry"
             android:layout_width="wrap_content"
-            android:layout_height="56dp"
+            android:layout_height="52dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginStart="24dp"
-            android:layout_marginEnd="24dp"
             android:background="@drawable/dialog_button_confirm"
-            android:text="Retry"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp"
             android:fontFamily="sans-serif-medium"
             android:insetLeft="0dp"
             android:insetRight="0dp"
             android:paddingStart="32dp"
-            android:paddingEnd="32dp" />
+            android:paddingEnd="32dp"
+            android:text="Retry"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <!-- Secondary actions: Edit URL / Scan Ports -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
+
+            <Button
+                android:id="@+id/btn_edit_url"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/dialog_button_cancel"
+                android:fontFamily="sans-serif-medium"
+                android:insetLeft="0dp"
+                android:insetRight="0dp"
+                android:text="Edit URL"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_scan_ports"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/dialog_button_cancel"
+                android:fontFamily="sans-serif-medium"
+                android:insetLeft="0dp"
+                android:insetRight="0dp"
+                android:text="Scan Ports"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
 
     </LinearLayout>
 

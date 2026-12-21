@@ -1,36 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="16dp">
 
-    <!-- Logo in 72dp circle, centerCrop, no tint -->
-    <ImageView
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:layout_gravity="center_horizontal"
-        android:contentDescription="@string/app_name"
-        android:src="@drawable/logo_new"
-        android:scaleType="centerCrop"
-        android:background="@drawable/logo_circle_clip" />
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <com.google.android.material.imageview.ShapeableImageView
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:layout_gravity="center_horizontal"
+            android:contentDescription="@string/app_name"
+            android:scaleType="centerCrop"
+            android:src="@drawable/logo_new"
+            app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.FreeLLM.Circle"
+            app:strokeWidth="0dp" />
+
+        <ImageButton
+            android:id="@+id/btn_drawer_refresh"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="center_vertical|end"
+            android:background="@drawable/glass_circle_button"
+            android:contentDescription="Refresh status"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_reload"
+            android:tint="@color/text_secondary" />
+    </FrameLayout>
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
+        android:gravity="center"
         android:text="@string/app_name"
         android:textColor="@color/text_primary"
         android:textSize="18sp"
-        android:textStyle="bold"
-        android:gravity="center" />
+        android:textStyle="bold" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Local AI workspace"
+        android:gravity="center"
+        android:text="@string/local_ai_workspace"
         android:textColor="@color/text_secondary"
-        android:textSize="14sp"
-        android:gravity="center" />
+        android:textSize="14sp" />
 
 </LinearLayout>

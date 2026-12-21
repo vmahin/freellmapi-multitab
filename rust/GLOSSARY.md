@@ -13,5 +13,8 @@
 | `showEditTabDialogInternal` | edit-tab rules (keep id, reload on URL change) | `edit_tab` |
 | `confirmDeleteTabInternal` | delete rules (last-tab guard, next active) | `delete_tab` |
 | `moveTab` | reorder within the list | `move_tab` |
-| `saveDataUrl` | decode a `data:` URL's base64 payload | `decode_data_url` |
+| `saveDataUrl` | decode a `data:` URL's payload (base64 or percent-encoded) | `decode_data_url`, `parse_data_url_meta` |
+| `CoreBridge.checkUrlHealth` / `checkTabsHealth` | tab reachability + latency | `health::check_url_health`, `health::check_tabs_health` |
+| `CoreBridge.scanPorts` | discover local services on hosts × ports | `health::scan_ports` |
+| `CoreBridge.isAllowedDownloadHost` | download host allow-list | `is_allowed_download_host` |
 | `RustCore` | Kotlin object holding the native declarations | `freellmapi_core_jni` entry points |

@@ -1,43 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Floating toolbar pill: translucent fill, 1dp stroke, top hairline -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Soft shadow (bottom): accent_glow tint, offset Y=4dp, blur radius ~8dp -->
+    <!-- Soft shadow (bottom) -->
     <item android:top="4dp" android:left="2dp" android:right="2dp" android:bottom="-4dp">
         <shape android:shape="rectangle">
             <solid android:color="@color/toolbar_shadow_color" />
             <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Glass fill: translucent for API 31+ blur backdrop to show through -->
+    <!-- Translucent fill -->
     <item android:bottom="2dp">
         <shape android:shape="rectangle">
             <solid android:color="@color/toolbar_fill_translucent" />
             <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Gradient stroke: 1dp, #66FFFFFF at top to #0DFFFFFF at bottom -->
+    <!-- 1dp solid stroke -->
     <item android:bottom="2dp">
         <shape android:shape="rectangle">
-            <stroke android:width="1dp" />
-            <gradient
-                android:type="linear"
-                android:startColor="#66FFFFFF"
-                android:endColor="#0DFFFFFF"
-                android:angle="270" />
+            <stroke android:width="1dp" android:color="#33FFFFFF" />
             <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Top inner highlight: faint gradient from #33FFFFFF to transparent, ~40% height -->
-    <item
-        android:top="1dp"
-        android:bottom="200dp"
-        android:left="1dp"
-        android:right="1dp">
+    <!-- Top hairline highlight -->
+    <item android:gravity="top" android:height="1dp" android:left="1dp" android:right="1dp">
         <shape android:shape="rectangle">
-            <gradient
-                android:type="linear"
-                android:startColor="#33FFFFFF"
-                android:endColor="@android:color/transparent"
-                android:angle="270" />
+            <solid android:color="#33FFFFFF" />
             <corners
                 android:topLeftRadius="27dp"
                 android:topRightRadius="27dp"

@@ -56,6 +56,14 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust core
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Test Rust core
         working-directory: rust
         run: cargo test --workspace
@@ -73,8 +81,41 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Require release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && missing="$missing KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Release signing is required. Missing repository secret(s):$missing"
+            echo "Required secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            echo "Refusing to publish an unsigned or debug APK."
+            exit 1
+          fi
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          test -s "$RUNNER_TEMP/release.jks"
+
+      - name: Build Release APK
+        env:
+          FREELLM_STORE_FILE: ${{ runner.temp }}/release.jks
+          FREELLM_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          FREELLM_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          FREELLM_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --no-daemon
+          test -f app/build/outputs/apk/release/app-release.apk
 
       - name: Extract version from tag
         id: version
@@ -86,7 +127,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
           body: |
-            Debug build from tag ${{ github.ref_name }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+            Signed release build from tag ${{ github.ref_name }}
+          files: app/build/outputs/apk/release/app-release.apk
           draft: false
           prerelease: false

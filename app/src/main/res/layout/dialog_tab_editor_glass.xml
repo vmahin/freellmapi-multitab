@@ -24,7 +24,7 @@
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/til_tabName"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="wrap_content"
         android:hint="Name (e.g. Chat)"
         app:boxBackgroundMode="none"
         android:layout_marginBottom="12dp">
@@ -32,7 +32,9 @@
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/tabNameInput"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="52dp"
+            android:gravity="center_vertical"
             android:inputType="text"
             android:singleLine="true"
             android:textColor="@color/text_primary"
@@ -46,7 +48,7 @@
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/til_tabUrl"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="wrap_content"
         android:hint="URL"
         app:boxBackgroundMode="none"
         android:layout_marginTop="12dp">
@@ -54,7 +56,9 @@
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/tabUrlInput"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="52dp"
+            android:gravity="center_vertical"
             android:inputType="textUri"
             android:singleLine="true"
             android:textColor="@color/text_primary"
@@ -68,7 +72,7 @@
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/til_tabEmoji"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="wrap_content"
         android:hint="Emoji (Optional)"
         app:boxBackgroundMode="none"
         android:layout_marginTop="12dp">
@@ -76,7 +80,9 @@
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/tabEmojiInput"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="52dp"
+            android:gravity="center_vertical"
             android:inputType="text"
             android:maxLength="2"
             android:singleLine="true"

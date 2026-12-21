@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Confirm button: accent gradient pill and top hairline -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Shadow -->
     <item android:top="2dp" android:left="1dp" android:right="1dp" android:bottom="-2dp">
@@ -18,18 +19,10 @@
             <corners android:radius="24dp" />
         </shape>
     </item>
-    <!-- Top inner highlight -->
-    <item
-        android:top="1dp"
-        android:bottom="200dp"
-        android:left="1dp"
-        android:right="1dp">
+    <!-- Top hairline highlight -->
+    <item android:gravity="top" android:height="1dp" android:left="1dp" android:right="1dp">
         <shape android:shape="rectangle">
-            <gradient
-                android:type="linear"
-                android:startColor="#33FFFFFF"
-                android:endColor="@android:color/transparent"
-                android:angle="270" />
+            <solid android:color="#33FFFFFF" />
             <corners
                 android:topLeftRadius="23dp"
                 android:topRightRadius="23dp"

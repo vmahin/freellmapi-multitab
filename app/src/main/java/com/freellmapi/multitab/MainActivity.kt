@@ -9,37 +9,34 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.Rect
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Message
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.Menu
-import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.view.animation.AnimationUtils
-import android.view.Choreographer
 import android.webkit.CookieManager
-import android.webkit.DownloadListener
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -49,7 +46,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.net.http.SslError
+import android.webkit.MimeTypeMap
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -61,24 +61,24 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
-import android.graphics.drawable.Drawable
-import android.provider.Settings
-import androidx.appcompat.app.ActionBarDrawerToggle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.GravityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.isVisible
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStream
-import kotlin.math.max
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
@@ -88,59 +88,18 @@ class MainActivity : AppCompatActivity() {
         const val RETRY_SCHEME = "freellm-retry"
         const val TAG = "FreeLLMMulti"
         const val PERMISSION_WRITE_STORAGE = 2001
+        const val PERMISSION_RECORD_AUDIO = 2002
         const val JS_BRIDGE = "AndroidSaver"
         const val KEY_CURRENT_TAB_ID = "current_tab_id"
+        const val MAX_DOWNLOAD_BYTES = 50L * 1024L * 1024L
+        const val HEALTH_TIMEOUT_MS = 3000
+        const val RETRY_PROBE_TIMEOUT_MS = 3000
+        const val PAYLOAD_HEALTH = "health"
+        val RETRY_DELAYS_MS = longArrayOf(2000L, 4000L, 8000L, 15000L)
     }
 
     private fun isAnimationsEnabled(): Boolean {
         return Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-    }
-
-    // Adaptive blur state
-    private var currentBlurRadius = 20f
-    private var blurDrops = 0
-    private var lastFrameTime = 0L
-    private var isMonitoringFrames = false
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (lastFrameTime > 0) {
-                val frameTimeMs = (frameTimeNanos - lastFrameTime) / 1_000_000
-                if (frameTimeMs > 16) {
-                    blurDrops++
-                } else {
-                    blurDrops = max(0, blurDrops - 1)
-                }
-            }
-            lastFrameTime = frameTimeNanos
-
-            // Check if we should adjust blur
-            if (isMonitoringFrames && blurDrops > 3) {
-                adjustBlurRadius()
-            }
-
-            if (isMonitoringFrames) {
-                Choreographer.getInstance().postFrameCallback(this)
-            }
-        }
-    }
-
-    private fun adjustBlurRadius() {
-        blurDrops = 0 // Reset counter
-        if (currentBlurRadius > 12f) {
-            currentBlurRadius = 12f
-        } else if (currentBlurRadius > 0f) {
-            currentBlurRadius = 0f
-        }
-        // Update blur immediately if drawer is open
-        if (drawerLayout.isDrawerOpen(drawerPanel)) {
-            val blurRadius = currentBlurRadius
-            if (blurRadius > 0) {
-                val blurEffect = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
-                mainContentView.setRenderEffect(blurEffect)
-            } else {
-                mainContentView.setRenderEffect(null)
-            }
-        }
     }
 
     private lateinit var root: View
@@ -154,7 +113,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnReload: ImageButton
     private lateinit var toolbarTitle: TextView
     private lateinit var toolbarProgressLine: View
-    private lateinit var drawerToggle: ActionBarDrawerToggle
     private lateinit var webContainer: FrameLayout
     private lateinit var mainContentView: View
 
@@ -163,11 +121,27 @@ class MainActivity : AppCompatActivity() {
     private val webViews = mutableMapOf<String, WebView>()
     private val progressBars = mutableMapOf<String, ProgressBar>()
     private val errorShown = mutableMapOf<String, Boolean>()
+    private val errorOverlays = mutableMapOf<String, View>()
+    private val errorDetails = mutableMapOf<String, String>()
+    private val tabUrls = ConcurrentHashMap<String, String>()
+    private val healthStates = mutableMapOf<String, Health.Result>()
     private var currentTabId: String = ""
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var downloadReceiver: BroadcastReceiver? = null
     private var pendingAfterPermission: (() -> Unit)? = null
+    private var pendingAudioRequest: PermissionRequest? = null
+
+    // Background work: one executor for IO (downloads, scanner), one for health, one scheduler for retry.
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val healthExecutor = Executors.newSingleThreadExecutor()
+    private val retryScheduler = Executors.newSingleThreadScheduledExecutor()
+    private var healthCheckInFlight = false
+
+    // Auto-retry for errored tabs.
+    private var isResumed = false
+    private var retryTabId: String? = null
+    private var retryFuture: ScheduledFuture<*>? = null
 
     private val singleFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onFilesPicked(listOfNotNull(it)) }
     private val multipleFilesLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { onFilesPicked(it) }
@@ -178,6 +152,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         tabManager = TabManager(this)
         tabs.addAll(tabManager.getTabs())
+
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        WebView.setWebContentsDebuggingEnabled(debuggable)
 
         setContentView(R.layout.activity_main)
         configureSystemBars()
@@ -193,41 +170,54 @@ class MainActivity : AppCompatActivity() {
         btnReload = findViewById(R.id.btn_reload)
         toolbarTitle = findViewById(R.id.toolbar_title)
         toolbarProgressLine = findViewById(R.id.toolbar_progress_line)
+        toolbarProgressLine.pivotX = 0f
         webContainer = findViewById(R.id.webContainer)
         mainContentView = findViewById(R.id.main_content) ?: findViewById(R.id.root)
-
-        // Start splash logo fade-in animation
-        findViewById<ImageView>(R.id.splash_logo)?.let { logo ->
-            val fadeIn = AnimationUtils.loadAnimation(this, R.anim.fade_in)
-            logo.startAnimation(fadeIn)
-        }
 
         setUpDrawer()
         setUpBackHandling()
         applyInsetsFallback()
         setupToolbarBlur()
         setUpToolbarButtons()
-
-        // Remove old NavigationView footer (no longer needed)
-        // Drawer items are now handled by RecyclerView
+        setUpVersionFooter()
+        findViewById<ImageButton>(R.id.btn_drawer_refresh)?.setOnClickListener { runHealthChecks() }
 
         val lastTabId = savedInstanceState?.getString(KEY_CURRENT_TAB_ID) ?: tabManager.getLastActiveTabId()
         val initialTabId = if (tabs.any { it.id == lastTabId }) lastTabId!! else tabs.first().id
         showTab(initialTabId)
     }
 
-    private fun setUpDrawer() {
-        // No Toolbar - using custom floating toolbar instead
-        drawerToggle = ActionBarDrawerToggle(this, drawerLayout, R.string.menu_desc, R.string.menu_desc)
-        drawerLayout.addDrawerListener(drawerToggle)
-        drawerToggle.syncState()
+    private fun setUpVersionFooter() {
+        val versionName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+        val suffix = if (RustCore.available) " • Rust Core" else " • Kotlin Fallback"
+        val text = (if (versionName.startsWith("v")) versionName else "v$versionName") + suffix
+        findViewById<TextView>(R.id.drawer_version)?.text = text
+    }
 
+    override fun onResume() {
+        super.onResume()
+        isResumed = true
+        if (errorShown[currentTabId] == true) startRetryLoop(currentTabId, 0)
+        runHealthChecks()
+    }
+
+    override fun onPause() {
+        isResumed = false
+        cancelRetry()
+        super.onPause()
+    }
+
+    private fun setUpDrawer() {
         // Set up RecyclerView for drawer items
         drawerRecyclerView.layoutManager = LinearLayoutManager(this)
         drawerAdapter = DrawerAdapter()
         drawerRecyclerView.adapter = drawerAdapter
 
-        // Add item decoration for spacing (8dp vertical, 12dp horizontal margins)
+        // Vertical spacing between items plus the single 12dp horizontal gutter.
         val dp8 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, resources.displayMetrics).toInt()
         val dp4 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4f, resources.displayMetrics).toInt()
         val dp12 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f, resources.displayMetrics).toInt()
@@ -236,39 +226,33 @@ class MainActivity : AppCompatActivity() {
             override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
                 val position = parent.getChildAdapterPosition(view)
                 if (position == 0) {
-                    // Header: no top margin, but 8dp bottom margin
                     outRect.bottom = dp8
                 } else {
-                    // Tab items: 8dp vertical spacing
                     outRect.top = dp4
                     outRect.bottom = dp4
                 }
-                // 12dp horizontal margins
                 outRect.left = dp12
                 outRect.right = dp12
             }
         })
-
-        // "Add URL" button click (now handled by header click in adapter)
 
         // Reset to defaults button click
         findViewById<Button>(R.id.btn_reset_defaults)?.setOnClickListener {
             showResetDefaultsDialog()
         }
 
-        // Drawer listener for staggered item animation (no blur)
+        // Drawer listener: staggered item animation and refresh health on open
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
-                // No blur - just scrim handled by DrawerLayout
+                // Scrim handled by DrawerLayout
             }
 
             override fun onDrawerOpened(drawerView: View) {
                 animateDrawerItemsIn()
+                runHealthChecks()
             }
 
-            override fun onDrawerClosed(drawerView: View) {
-                // No blur to clear
-            }
+            override fun onDrawerClosed(drawerView: View) {}
 
             override fun onDrawerStateChanged(newState: Int) {}
         })
@@ -279,11 +263,41 @@ class MainActivity : AppCompatActivity() {
         drawerAdapter.updateTabs()
     }
 
-    private fun findViewsWithText(v: View, result: MutableList<View>) {
-        if (v is android.widget.TextView && v.text.isNotEmpty()) result.add(v)
-        if (v is android.view.ViewGroup) {
-            for (i in 0 until v.childCount) findViewsWithText(v.getChildAt(i), result)
+    private fun runHealthChecks() {
+        if (isFinishing || isDestroyed || healthCheckInFlight || tabs.isEmpty()) return
+        healthCheckInFlight = true
+        val snapshot = tabsToJsonString()
+        val ids = tabs.map { it.id }
+        healthStates.keys.retainAll(ids.toSet())
+        // Show "Checking…" only for tabs that have no result yet.
+        notifyHealthChanged()
+        healthExecutor.execute {
+            val results = try {
+                CoreBridge.checkTabsHealth(snapshot, HEALTH_TIMEOUT_MS)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val byId = results.associateBy { it.tabId }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                healthCheckInFlight = false
+                val currentIds = tabs.map { it.id }.toSet()
+                healthStates.keys.retainAll(currentIds)
+                tabs.forEach { tab ->
+                    val res = byId[tab.id]
+                    healthStates[tab.id] = res ?: Health.Result(
+                        tab.id, tab.name, tab.url, "", 0, false, null, null, "unavailable"
+                    )
+                }
+                notifyHealthChanged()
+            }
         }
+    }
+
+    private fun notifyHealthChanged() {
+        if (tabs.isEmpty()) return
+        // Payload update only: ShimmerView and the active state are not rebound.
+        drawerAdapter.notifyHealthChanged()
     }
 
     // Drawer Adapter for RecyclerView
@@ -293,6 +307,10 @@ class MainActivity : AppCompatActivity() {
 
         fun updateTabs() {
             notifyDataSetChanged()
+        }
+
+        fun notifyHealthChanged() {
+            if (itemCount > 1) notifyItemRangeChanged(1, tabs.size, PAYLOAD_HEALTH)
         }
 
         override fun getItemViewType(position: Int): Int {
@@ -311,19 +329,30 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             if (position == 0) {
-                // Header - Add URL button
                 (holder as HeaderViewHolder).bind()
             } else {
-                // Tab item
                 val index = position - 1
-                val tab = tabs[index]
-                (holder as TabViewHolder).bindTab(tab, index == tabs.indexOfFirst { it.id == currentTabId })
+                val tab = tabs.getOrNull(index) ?: return
+                (holder as TabViewHolder).bindTab(tab, tab.id == currentTabId)
             }
         }
 
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+            if (position > 0 && payloads.contains(PAYLOAD_HEALTH) && holder is TabViewHolder) {
+                val tab = tabs.getOrNull(position - 1) ?: return
+                holder.bindHealth(tab.id)
+                return
+            }
+            super.onBindViewHolder(holder, position, payloads)
+        }
+
         inner class HeaderViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            private val addUrl: View = view.findViewById(R.id.btn_add_url)
+            private val scanPorts: View = view.findViewById(R.id.btn_scan_ports)
+
             fun bind() {
-                itemView.setOnClickListener { showAddTabDialog() }
+                addUrl.setOnClickListener { showAddTabDialog() }
+                scanPorts.setOnClickListener { showPortScannerDialog() }
             }
         }
 
@@ -333,24 +362,35 @@ class MainActivity : AppCompatActivity() {
             private val check: ImageView = view.findViewById(R.id.item_check)
             private val shimmer: ShimmerView = view.findViewById(R.id.item_shimmer)
             private val btnMore: ImageButton = view.findViewById(R.id.btn_more)
+            private val statusDot: View = view.findViewById(R.id.item_status_dot)
+            private val statusText: TextView = view.findViewById(R.id.item_status_text)
 
             fun bindTab(tab: Tab, isActive: Boolean) {
-                title.text = "${tab.emoji ?: ""} ${tab.name}".trim()
-                if (tab.emoji != null) {
+                val emoji = tab.emoji
+                if (!emoji.isNullOrBlank()) {
+                    title.text = "$emoji ${tab.name}".trim()
                     icon.visibility = View.GONE
                 } else {
+                    title.text = tab.name
                     icon.visibility = View.VISIBLE
-                    icon.setImageResource(when (tab.emoji) {
-                        "💬" -> R.drawable.ic_chat
-                        "💻" -> R.drawable.ic_cloudcli
-                        else -> R.drawable.ic_tab
-                    })
-                    icon.setColorFilter(if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent) else ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                    icon.setImageResource(
+                        when (tab.name.lowercase()) {
+                            "chat" -> R.drawable.ic_chat
+                            "cloudcli" -> R.drawable.ic_cloudcli
+                            else -> R.drawable.ic_tab
+                        }
+                    )
+                    icon.setColorFilter(
+                        if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent)
+                        else ContextCompat.getColor(this@MainActivity, R.color.text_primary)
+                    )
                 }
                 check.visibility = if (isActive) View.VISIBLE else View.GONE
                 title.setTypeface(title.typeface, if (isActive) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 title.setTextColor(if (isActive) ContextCompat.getColor(this@MainActivity, R.color.accent) else ContextCompat.getColor(this@MainActivity, R.color.text_primary))
                 itemView.setBackgroundResource(if (isActive) R.drawable.drawer_item_active else R.drawable.drawer_item_bg)
+
+                bindHealth(tab.id)
 
                 // Shimmer on active item (respect reduce animations)
                 if (isActive && isAnimationsEnabled()) {
@@ -380,6 +420,20 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+
+            /** Health refresh only: updates the dot and status label, nothing else. */
+            fun bindHealth(tabId: String) {
+                val result = healthStates[tabId]
+                val status = Health.statusOf(result)
+                statusDot.setBackgroundResource(
+                    when (status) {
+                        Health.Status.ONLINE -> R.drawable.status_dot_online
+                        Health.Status.OFFLINE -> R.drawable.status_dot_offline
+                        else -> R.drawable.status_dot_checking
+                    }
+                )
+                statusText.text = Health.statusLabel(result)
+            }
         }
     }
 
@@ -390,44 +444,38 @@ class MainActivity : AppCompatActivity() {
         // Reload button reloads current tab
         btnReload.setOnClickListener { reloadCurrentTab() }
 
-        // Press animation (0.92 scale) for both buttons
-        val pressAnim = { view: View ->
-            view.setOnTouchListener { v, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(50).start()
-                        false
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
-                        false
-                    }
-                    else -> false
+        applyPressAnim(btnHamburger)
+        applyPressAnim(btnReload)
+    }
+
+    /** Press animation (0.92 scale). */
+    private fun applyPressAnim(view: View) {
+        view.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(50).start()
+                    false
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                    false
+                }
+                else -> false
             }
         }
-        pressAnim(btnHamburger)
-        pressAnim(btnReload)
     }
 
     private fun setupToolbarBlur() {
+        // Crisp translucent pill on all API levels; no RenderEffect blur.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            // Fallback for API < 31: use opaque fill
             floatingToolbarContainer.background = ContextCompat.getDrawable(this, R.drawable.toolbar_pill_floating_fallback)
-            toolbarBackdrop.visibility = View.GONE
-            return
         }
-
-        // API 31+: Apply real blur to backdrop view
-        val blurRenderEffect = RenderEffect.createBlurEffect(24f, 24f, Shader.TileMode.CLAMP)
-        toolbarBackdrop.setRenderEffect(blurRenderEffect)
-        // Container background stays translucent to show blur through
     }
 
     private fun animateDrawerItemsIn() {
         val animationsEnabled = isAnimationsEnabled()
 
-        drawerRecyclerView.layoutManager?.let { lm ->
+        drawerRecyclerView.layoutManager?.let { _ ->
             for (i in 0 until drawerAdapter.itemCount) {
                 val vh = drawerRecyclerView.findViewHolderForAdapterPosition(i)
                 vh?.itemView?.let { view ->
@@ -442,7 +490,6 @@ class MainActivity : AppCompatActivity() {
                             .setInterpolator(AccelerateDecelerateInterpolator())
                             .start()
                     } else {
-                        // Immediate show when animations disabled
                         view.alpha = 1f
                         view.translationX = 0f
                     }
@@ -452,6 +499,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun reloadCurrentTab() {
+        cancelRetry()
         if (errorShown[currentTabId] == true) loadFresh(currentTabId)
         else webViews[currentTabId]?.reload()
     }
@@ -465,14 +513,13 @@ class MainActivity : AppCompatActivity() {
                 visibility = View.GONE
                 setBackgroundColor(BAR_COLOR)
             }
-            configureWebView(wv)
-            wv.loadUrl(tab.url)
+            configureWebView(wv, tabId)
             webContainer.addView(wv)
             webViews[tabId] = wv
 
             val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, (3 * resources.displayMetrics.density).toInt()).apply {
-                    gravity = android.view.Gravity.TOP
+                    gravity = Gravity.TOP
                 }
                 isIndeterminate = true
                 visibility = View.GONE
@@ -480,54 +527,82 @@ class MainActivity : AppCompatActivity() {
             webContainer.addView(pb)
             progressBars[tabId] = pb
             errorShown[tabId] = false
+            tabUrls[tabId] = tab.url
+            wv.loadUrl(tab.url)
 
             wv
         }
+    }
+
+    /** Apply the per-tab visibility rules: overlay iff active && error; WebView iff active && !error; progress iff active && !error && <100. */
+    private fun applyTabVisibility(tabId: String) {
+        val active = tabId == currentTabId
+        val hasError = errorShown[tabId] == true
+        errorOverlays[tabId]?.isVisible = active && hasError
+        webViews[tabId]?.isVisible = active && !hasError
+        val progress = webViews[tabId]?.progress ?: 100
+        progressBars[tabId]?.isVisible = active && !hasError && progress < 100
     }
 
     private fun showTab(tabId: String) {
         val index = tabs.indexOfFirst { it.id == tabId }
         if (index == -1) return
 
+        if (currentTabId != tabId) cancelRetry()
+
         currentTabId = tabId
         tabManager.setLastActiveTabId(tabId)
 
-        // Hide others, show current
-        tabs.forEach { tab ->
-            webViews[tab.id]?.isVisible = (tab.id == tabId)
-            progressBars[tab.id]?.isVisible = (tab.id == tabId && (webViews[tab.id]?.progress ?: 100) < 100)
-        }
-
-        val activeWv = getOrCreateWebView(tabId)
-        activeWv.isVisible = true
+        tabs.forEach { applyTabVisibility(it.id) }
+        getOrCreateWebView(tabId)
+        tabs.forEach { applyTabVisibility(it.id) }
 
         // Update floating toolbar title with emoji
         val tab = tabs[index]
         toolbarTitle.text = "${tab.emoji ?: ""} ${tab.name}".trim()
 
         // Update progress line
-        val progress = activeWv.progress
-        if (progress < 100) {
-            toolbarProgressLine.visibility = View.VISIBLE
-            toolbarProgressLine.animate().scaleX(progress / 100f).setDuration(100).start()
+        if (errorShown[tabId] == true) {
+            hideToolbarProgress()
         } else {
-            toolbarProgressLine.animate().scaleX(0f).setDuration(200).withEndAction {
-                toolbarProgressLine.visibility = View.GONE
-            }.start()
+            val progress = webViews[tabId]?.progress ?: 100
+            if (progress < 100) {
+                toolbarProgressLine.visibility = View.VISIBLE
+                toolbarProgressLine.animate().scaleX(progress / 100f).setDuration(100).start()
+            } else {
+                hideToolbarProgress()
+            }
         }
+
+        if (errorShown[tabId] == true && isResumed) startRetryLoop(tabId, 0)
 
         // Update drawer adapter to reflect active tab
         drawerAdapter.updateTabs()
+    }
+
+    private fun hideToolbarProgress() {
+        toolbarProgressLine.animate().scaleX(0f).setDuration(200).withEndAction {
+            toolbarProgressLine.visibility = View.GONE
+        }.start()
     }
 
     private fun showAddTabDialog() {
         // Close drawer first, then show dialog after it closes
         if (drawerLayout.isDrawerOpen(drawerPanel)) {
             drawerLayout.closeDrawer(drawerPanel)
-            // Post delayed to wait for drawer to close
             drawerLayout.postDelayed({ showAddTabDialogInternal() }, 150)
         } else {
             showAddTabDialogInternal()
+        }
+    }
+
+    private fun setFieldError(input: EditText?, message: String?) {
+        val til = input?.parent as? TextInputLayout
+        if (til != null) {
+            til.error = message
+            if (message != null) til.isErrorEnabled = true
+        } else if (!message.isNullOrEmpty()) {
+            toast(message)
         }
     }
 
@@ -543,36 +618,20 @@ class MainActivity : AppCompatActivity() {
             val name = dialog.nameInput?.text?.toString()?.trim() ?: ""
             val url = dialog.urlInput?.text?.toString()?.trim() ?: ""
             val emoji = dialog.emojiInput?.text?.toString()?.trim() ?: ""
-            if (RustCore.available) {
-                try {
-                    val result = JSONObject(RustCore.addTab(tabsToJsonString(), name, url, emoji))
-                    if (result.optBoolean("ok")) {
-                        val newTab = Tab.fromJson(result.getJSONObject("tab"))
-                        val updated = parseTabsJson(result.getJSONArray("tabs"))
-                        tabs.clear(); tabs.addAll(updated)
-                        tabManager.saveTabs(tabs)
-                        refreshTabsMenu()
-                        showTab(newTab.id)
-                        dialog.dismiss()
-                    } else if (result.optString("error") == "duplicate") {
-                        toast("Duplicate URL")
-                    }
-                    return@setOnClickListener
-                } catch (_: Throwable) {
-                    // Fall back to the original Kotlin implementation.
-                }
-            }
-            var normalizedUrl = url
-            if (name.isNotEmpty() && normalizedUrl.isNotEmpty()) {
-                normalizedUrl = normalizeUrl(normalizedUrl)
-                if (tabs.none { it.url == normalizedUrl }) {
-                    val newTab = Tab(name = name, url = normalizedUrl, emoji = emoji)
-                    tabs.add(newTab)
-                    tabManager.saveTabs(tabs)
-                    refreshTabsMenu()
-                    showTab(newTab.id)
+            setFieldError(dialog.nameInput, null)
+            setFieldError(dialog.urlInput, null)
+            val (error, newTabId) = addTabFromInput(name, url, emoji)
+            when (error) {
+                null -> {
+                    if (newTabId != null) showTab(newTabId)
                     dialog.dismiss()
-                } else toast("Duplicate URL")
+                }
+                "invalid" -> {
+                    if (name.isEmpty()) setFieldError(dialog.nameInput, "Enter a name")
+                    else setFieldError(dialog.urlInput, "Enter a URL")
+                }
+                "duplicate" -> setFieldError(dialog.urlInput, "This URL is already added")
+                else -> setFieldError(dialog.urlInput, "Could not add tab")
             }
         }
 
@@ -581,19 +640,40 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun normalizeUrl(url: String): String {
+    /** Rust first, Kotlin fallback second. Returns (errorCode or null, newTabId or null). */
+    private fun addTabFromInput(name: String, rawUrl: String, emoji: String): Pair<String?, String?> {
         if (RustCore.available) {
             try {
-                return RustCore.normalizeUrl(url)
+                val result = JSONObject(RustCore.addTab(tabsToJsonString(), name, rawUrl, emoji))
+                if (result.optBoolean("ok")) {
+                    val newTab = Tab.fromJson(result.getJSONObject("tab"))
+                    val updated = parseTabsJson(result.getJSONArray("tabs"))
+                    tabs.clear(); tabs.addAll(updated)
+                    tabManager.saveTabs(tabs)
+                    refreshTabsMenu()
+                    return null to newTab.id
+                }
+                val err = result.optString("error").ifEmpty { "invalid" }
+                return err to null
             } catch (_: Throwable) {
                 // Fall back to the original Kotlin implementation.
             }
         }
-        if (url.startsWith("http://") || url.startsWith("https://")) return url
-        val clean = url.substringBefore("/")
-        val isLocal = clean.startsWith("localhost") || clean.startsWith("127.0.0.1") || clean.matches(Regex("^[0-9.]+(?::[0-9]+)?$"))
-        return if (isLocal) "http://$url" else "https://$url"
+        val n = name.trim()
+        val u = rawUrl.trim()
+        if (n.isEmpty() || u.isEmpty()) return "invalid" to null
+        if (UrlRules.isDisallowedScheme(u)) return "invalid" to null
+        val normalized = normalizeUrl(u)
+        if (normalized.isEmpty()) return "invalid" to null
+        if (tabs.any { it.url == normalized }) return "duplicate" to null
+        val newTab = Tab(name = n, url = normalized, emoji = emoji.trim().takeIf { it.isNotEmpty() })
+        tabs.add(newTab)
+        tabManager.saveTabs(tabs)
+        refreshTabsMenu()
+        return null to newTab.id
     }
+
+    private fun normalizeUrl(url: String): String = CoreBridge.normalizeUrl(url)
 
     private fun showTabOptionsPopup(tab: Tab, anchorView: View) {
         val index = tabs.indexOfFirst { it.id == tab.id }
@@ -631,27 +711,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         popup.show()
-    }
-
-    private fun showTabOptions(tabId: String) {
-        val index = tabs.indexOfFirst { it.id == tabId }
-        if (index == -1) return
-        val tab = tabs[index]
-
-        val options = mutableListOf("Edit", "Move Up", "Move Down")
-        if (tabs.size > 1) options.add("Delete")
-
-        AlertDialog.Builder(this)
-            .setTitle(tab.name)
-            .setItems(options.toTypedArray()) { _, which ->
-                when (options[which]) {
-                    "Edit" -> showEditTabDialog(tabId)
-                    "Delete" -> confirmDeleteTab(tabId)
-                    "Move Up" -> moveTab(index, -1)
-                    "Move Down" -> moveTab(index, 1)
-                }
-            }
-            .show()
     }
 
     private fun confirmDeleteTab(tabId: String) {
@@ -697,12 +756,13 @@ class MainActivity : AppCompatActivity() {
                         // Fall back to the original Kotlin implementation.
                     }
                 }
+                val wasActive = currentTabId == tabId
                 cleanupWebView(tabId)
                 tabs.removeAt(index)
                 tabManager.saveTabs(tabs)
                 refreshTabsMenu()
 
-                if (currentTabId == tabId) showTab(tabs.first().id)
+                if (wasActive) showTab(tabs.first().id)
             }
             dialog.dismiss()
         }
@@ -713,11 +773,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cleanupWebView(tabId: String) {
-        webViews[tabId]?.let { webContainer.removeView(it); it.destroy() }
-        webViews.remove(tabId)
-        progressBars[tabId]?.let { webContainer.removeView(it) }
-        progressBars.remove(tabId)
+        if (retryTabId == tabId) cancelRetry()
+        webViews.remove(tabId)?.let { wv ->
+            try {
+                webContainer.removeView(wv)
+                wv.destroy()
+            } catch (_: Throwable) {
+                // WebView may already be tearing down (renderer crash).
+            }
+        }
+        progressBars.remove(tabId)?.let { pb ->
+            try { webContainer.removeView(pb) } catch (_: Throwable) {}
+        }
+        clearErrorOverlay(tabId)
         errorShown.remove(tabId)
+        errorDetails.remove(tabId)
+        tabUrls.remove(tabId)
+        healthStates.remove(tabId)
     }
 
     private fun tabsToJsonString(): String {
@@ -776,17 +848,31 @@ class MainActivity : AppCompatActivity() {
         dialog.messageText?.text = "This will restore the default tabs (Chat and CloudCLI) and remove all custom tabs. Continue?"
 
         dialog.btnDelete?.setOnClickListener {
-            // Reset to defaults
-            val defaults = mutableListOf(
-                Tab(name = "Chat", url = "http://localhost:5173/models/chat", emoji = "💬"),
-                Tab(name = "CloudCLI", url = "http://localhost:4001", emoji = "☁️")
-            )
+            cancelRetry()
+            // Detach every existing WebView, progress bar and error overlay before clearing state.
+            val existingIds = linkedSetOf<String>()
+            existingIds.addAll(tabs.map { it.id })
+            existingIds.addAll(webViews.keys)
+            existingIds.addAll(progressBars.keys)
+            existingIds.addAll(errorOverlays.keys)
+            existingIds.forEach { cleanupWebView(it) }
+            errorOverlays.values.toList().forEach { overlay ->
+                try { webContainer.removeView(overlay) } catch (_: Throwable) {}
+            }
 
-            // Clean up existing WebViews
-            webViews.values.forEach { it.destroy() }
             webViews.clear()
             progressBars.clear()
             errorShown.clear()
+            errorOverlays.clear()
+            errorDetails.clear()
+            tabUrls.clear()
+            healthStates.clear()
+            currentTabId = ""
+
+            val defaults = mutableListOf(
+                Tab(name = "Chat", url = "http://172.28.2.2:3001/models/chat", emoji = "💬"),
+                Tab(name = "CloudCLI", url = "http://172.28.2.2:3002", emoji = "☁️")
+            )
 
             tabs.clear()
             tabs.addAll(defaults)
@@ -797,6 +883,7 @@ class MainActivity : AppCompatActivity() {
             showTab(defaults.first().id)
             dialog.dismiss()
             toast("Restored default tabs")
+            runHealthChecks()
         }
 
         dialog.btnCancel?.setOnClickListener { dialog.dismiss() }
@@ -806,7 +893,6 @@ class MainActivity : AppCompatActivity() {
     private fun showEditTabDialog(tabId: String) {
         val index = tabs.indexOfFirst { it.id == tabId }
         if (index == -1) return
-        val tab = tabs[index]
 
         // Close drawer first, then show dialog after it closes
         if (drawerLayout.isDrawerOpen(drawerPanel)) {
@@ -836,41 +922,123 @@ class MainActivity : AppCompatActivity() {
         dialog.btnConfirm?.setText("Save")
 
         dialog.btnConfirm?.setOnClickListener {
+            val currentIndex = tabs.indexOfFirst { it.id == tabId }
+            if (currentIndex == -1) { dialog.dismiss(); return@setOnClickListener }
             val newName = dialog.nameInput?.text?.toString()?.trim() ?: ""
             val rawUrl = dialog.urlInput?.text?.toString()?.trim() ?: ""
             val newEmoji = dialog.emojiInput?.text?.toString()?.trim() ?: ""
-            if (RustCore.available) {
-                try {
-                    val result = JSONObject(RustCore.editTab(tabsToJsonString(), index, newName, rawUrl, newEmoji))
-                    if (result.optBoolean("ok")) {
-                        val updated = Tab.fromJson(result.getJSONObject("tab"))
-                        tabs.clear(); tabs.addAll(parseTabsJson(result.getJSONArray("tabs")))
-                        tabManager.saveTabs(tabs)
-                        if (result.optBoolean("urlChanged")) webViews[tabId]?.loadUrl(updated.url)
-                        refreshTabsMenu()
-                        showTab(tabId)
-                        dialog.dismiss()
+            setFieldError(dialog.nameInput, null)
+            setFieldError(dialog.urlInput, null)
+            val result = editTabFromInput(currentIndex, tabId, newName, rawUrl, newEmoji)
+            when (result.first) {
+                null -> {
+                    if (result.second) {
+                        clearErrorOverlay(tabId)
+                        cancelRetry()
+                        loadFresh(tabId)
                     }
-                    return@setOnClickListener
-                } catch (_: Throwable) {
-                    // Fall back to the original Kotlin implementation.
+                    refreshTabsMenu()
+                    showTab(tabId)
+                    dialog.dismiss()
                 }
-            }
-            val newUrl = normalizeUrl(rawUrl)
-            if (newName.isNotEmpty() && newUrl.isNotEmpty()) {
-                val updated = tab.copy(name = newName, url = newUrl, emoji = newEmoji)
-                tabs[index] = updated
-                tabManager.saveTabs(tabs)
-                if (tab.url != newUrl) webViews[tabId]?.loadUrl(newUrl)
-                refreshTabsMenu()
-                showTab(tabId)
-                dialog.dismiss()
+                "invalid" -> {
+                    if (newName.isEmpty()) setFieldError(dialog.nameInput, "Enter a name")
+                    else setFieldError(dialog.urlInput, "Enter a URL")
+                }
+                "duplicate" -> setFieldError(dialog.urlInput, "This URL is already added")
+                else -> setFieldError(dialog.urlInput, "Could not save tab")
             }
         }
 
         dialog.btnCancel?.setOnClickListener { dialog.dismiss() }
 
         dialog.show()
+    }
+
+    /** Rust first, Kotlin fallback second. Returns (errorCode or null, urlChanged). */
+    private fun editTabFromInput(index: Int, tabId: String, name: String, rawUrl: String, emoji: String): Pair<String?, Boolean> {
+        if (index !in tabs.indices) return "invalid" to false
+        if (RustCore.available) {
+            try {
+                val result = JSONObject(RustCore.editTab(tabsToJsonString(), index, name, rawUrl, emoji))
+                if (result.optBoolean("ok")) {
+                    val updated = parseTabsJson(result.getJSONArray("tabs"))
+                    tabs.clear(); tabs.addAll(updated)
+                    tabManager.saveTabs(tabs)
+                    refreshTabsMenu()
+                    return null to result.optBoolean("urlChanged")
+                }
+                val err = result.optString("error").ifEmpty { "invalid" }
+                return err to false
+            } catch (_: Throwable) {
+                // Fall back to the original Kotlin implementation.
+            }
+        }
+        val n = name.trim()
+        if (n.isEmpty()) return "invalid" to false
+        if (rawUrl.trim().isEmpty() || UrlRules.isDisallowedScheme(rawUrl)) return "invalid" to false
+        val newUrl = normalizeUrl(rawUrl.trim())
+        if (newUrl.isEmpty()) return "invalid" to false
+        if (tabs.withIndex().any { it.index != index && it.value.url == newUrl }) return "duplicate" to false
+        val old = tabs[index]
+        val updated = old.copy(name = n, url = newUrl, emoji = emoji.trim().takeIf { it.isNotEmpty() })
+        tabs[index] = updated
+        tabManager.saveTabs(tabs)
+        refreshTabsMenu()
+        return null to (old.url != newUrl)
+    }
+
+    private fun showPortScannerDialog(replaceTabId: String? = null) {
+        if (isFinishing || isDestroyed) return
+        if (replaceTabId == null && drawerLayout.isDrawerOpen(drawerPanel)) {
+            drawerLayout.closeDrawer(drawerPanel)
+            drawerLayout.postDelayed({ showPortScannerDialog(null) }, 150)
+            return
+        }
+        val dialog = PortScannerDialog(
+            activity = this,
+            executor = ioExecutor,
+            replaceTabId = replaceTabId,
+            existingUrls = { JSONArray().apply { tabs.forEach { put(it.url) } } },
+            isTabUrlAdded = { url -> tabs.any { it.url == url } },
+            onAdd = { svc ->
+                val (error, newId) = addTabFromInput(svc.name, svc.url, svc.emoji)
+                if (error == null && newId != null) {
+                    showTab(newId)
+                    true
+                } else {
+                    if (error == "duplicate") toast("Already added")
+                    false
+                }
+            },
+            onUseUrl = { tabId, url -> replaceTabUrl(tabId, url) }
+        )
+        dialog.show()
+    }
+
+    /** Replace mode: point the tab at the discovered URL, clear its error card and reload. */
+    private fun replaceTabUrl(tabId: String, rawUrl: String) {
+        val index = tabs.indexOfFirst { it.id == tabId }
+        if (index == -1) return
+        val tab = tabs[index]
+        val normalized = normalizeUrl(rawUrl)
+        if (normalized.isEmpty()) { toast("Invalid URL"); return }
+        if (tab.url == normalized) {
+            clearErrorOverlay(tabId)
+            loadFresh(tabId)
+            return
+        }
+        val (error, urlChanged) = editTabFromInput(index, tabId, tab.name, normalized, tab.emoji ?: "")
+        if (error != null) {
+            toast(if (error == "duplicate") "This URL is already added" else "Could not update tab")
+            return
+        }
+        if (urlChanged) {
+            clearErrorOverlay(tabId)
+            cancelRetry()
+            loadFresh(tabId)
+            showTab(tabId)
+        }
     }
 
     private fun configureSystemBars() {
@@ -919,7 +1087,7 @@ class MainActivity : AppCompatActivity() {
         }, IME_SCROLL_DELAY_MS)
     }
 
-    private fun configureWebView(wv: WebView) {
+    private fun configureWebView(wv: WebView, tabId: String) {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         wv.settings.apply {
@@ -933,56 +1101,103 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = true
             allowContentAccess = true
         }
-        WebView.setWebContentsDebuggingEnabled(true)
-        wv.webViewClient = Client(wv)
-        wv.webChromeClient = Chromium(wv)
-        setUpDownloads(wv)
-        wv.addJavascriptInterface(Saver(wv), JS_BRIDGE)
+        wv.webViewClient = Client(tabId)
+        wv.webChromeClient = Chromium(tabId)
+        setUpDownloads(wv, tabId)
+        wv.addJavascriptInterface(Saver(tabId), JS_BRIDGE)
     }
 
-    private inner class Client(private val wv: WebView) : WebViewClient() {
-        private fun getTabId() = webViews.entries.find { it.value === wv }?.key ?: ""
+    private inner class Client(private val tabId: String) : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
             val uri = req?.url ?: return false
-            if (uri.scheme == RETRY_SCHEME) { loadFresh(getTabId()); return true }
+            if (uri.scheme == RETRY_SCHEME) { loadFresh(tabId); return true }
             return false
         }
 
         override fun onPageStarted(v: WebView?, u: String?, f: Bitmap?) {
-            val id = getTabId()
-            if (u != null && !u.startsWith("data:") && !u.startsWith("blob:")) errorShown[id] = false
-            progressBars[id]?.isVisible = true
-            if (id == currentTabId) {
+            val id = tabId
+            if (u != null) tabUrls[id] = u
+            val isHttp = u != null && (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true))
+            // Only a real http(s) navigation clears an error card; data:/blob:/chrome-error:/about:blank do not.
+            if (isHttp) clearErrorOverlay(id)
+            val progress = v?.progress ?: 0
+            progressBars[id]?.isVisible = id == currentTabId && errorShown[id] != true && progress < 100
+            if (id == currentTabId && errorShown[id] != true) {
                 toolbarProgressLine.visibility = View.VISIBLE
                 toolbarProgressLine.animate().scaleX(0f).setDuration(0).start()
             }
         }
 
         override fun onPageFinished(v: WebView?, u: String?) {
-            val id = getTabId()
+            val id = tabId
+            if (u != null) tabUrls[id] = u
             progressBars[id]?.isVisible = false
             if (id == currentTabId) {
-                toolbarProgressLine.animate().scaleX(1f).setDuration(200).withEndAction {
-                    toolbarProgressLine.visibility = View.GONE
-                }.start()
+                if (errorShown[id] == true) hideToolbarProgress()
+                else {
+                    toolbarProgressLine.animate().scaleX(1f).setDuration(200).withEndAction {
+                        toolbarProgressLine.visibility = View.GONE
+                    }.start()
+                }
             }
+            // Do not reset errorShown here: Chromium calls onPageFinished for its error page too.
         }
 
         override fun onReceivedError(v: WebView?, r: WebResourceRequest?, e: WebResourceError?) {
-            if (r?.isForMainFrame == true) showErrorPage(getTabId())
+            if (r?.isForMainFrame != true) return
+            val desc = e?.description?.toString()?.takeIf { it.isNotBlank() } ?: "Load error"
+            val reason = if (UrlRules.isCleartextError(desc)) {
+                "$desc — plain HTTP is only allowed for local/private hosts (see network_security_config)"
+            } else desc
+            showErrorPage(tabId, reason)
         }
 
         override fun onReceivedHttpError(v: WebView?, r: WebResourceRequest?, res: WebResourceResponse?) {
-            if (r?.isForMainFrame == true && (res?.statusCode ?: 0) >= 500) showErrorPage(getTabId())
+            if (r?.isForMainFrame != true) return
+            val status = res?.statusCode ?: 0
+            if (status >= 500) showErrorPage(tabId, "HTTP $status")
+        }
+
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            val id = tabId
+            val dead = webViews.remove(id)
+            try {
+                dead?.let { webContainer.removeView(it); it.destroy() }
+            } catch (_: Throwable) {}
+            cleanupWebView(id)
+            showErrorPage(id, "Renderer crashed")
+            return true
+        }
+
+        override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+            val h = handler ?: return
+            val host = error?.url?.let { Uri.parse(it).host }?.lowercase().orEmpty()
+            if (host.isNotEmpty() && UrlRules.isLocalOrPrivateHost(host)) {
+                if (isFinishing || isDestroyed) { h.cancel(); return }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Self-signed certificate")
+                    .setMessage("$host presented a certificate that isn't trusted. Continue anyway?")
+                    .setPositiveButton("Continue") { _, _ -> h.proceed() }
+                    .setNegativeButton("Cancel") { _, _ -> h.cancel() }
+                    .setOnCancelListener { h.cancel() }
+                    .show()
+            } else {
+                h.cancel()
+            }
         }
     }
 
-    private inner class Chromium(private val wv: WebView) : WebChromeClient() {
+    private inner class Chromium(private val tabId: String) : WebChromeClient() {
         override fun onProgressChanged(v: WebView?, p: Int) {
-            val id = webViews.entries.find { it.value === wv }?.key
-            progressBars[id]?.isVisible = p < 100
+            val id = tabId
+            val shown = id == currentTabId && errorShown[id] != true && p < 100
+            progressBars[id]?.isVisible = shown
             if (id == currentTabId) {
+                if (errorShown[id] == true) {
+                    hideToolbarProgress()
+                    return
+                }
                 toolbarProgressLine.visibility = View.VISIBLE
                 toolbarProgressLine.animate().scaleX(p / 100f).setDuration(50).start()
             }
@@ -998,74 +1213,226 @@ class MainActivity : AppCompatActivity() {
                 true
             } catch (e: Exception) { fileCallback = null; false }
         }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            val req = request ?: return
+            val audioOnly = req.resources.isNotEmpty() && req.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }
+            val url = tabUrls[tabId] ?: tabs.find { it.id == tabId }?.url ?: ""
+            if (!audioOnly || !UrlRules.isTrustedLocalUrl(url, tabsToJsonString()) || isFinishing || isDestroyed) {
+                try { req.deny() } catch (_: Throwable) {}
+                return
+            }
+            val host = Uri.parse(url).host ?: url
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Allow microphone?")
+                .setMessage("$host wants to use your microphone.")
+                .setPositiveButton("Allow") { _, _ -> grantAudioCapture(req) }
+                .setNegativeButton("Deny") { _, _ -> req.deny() }
+                .setOnCancelListener { req.deny() }
+                .show()
+        }
+
+        override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
+            if (resultMsg == null) return false
+            val temp = WebView(this@MainActivity)
+            temp.webViewClient = object : WebViewClient() {
+                private var handled = false
+                private fun capture(v: WebView, url: String?) {
+                    if (handled) return
+                    handled = true
+                    try { v.stopLoading() } catch (_: Throwable) {}
+                    try { v.destroy() } catch (_: Throwable) {}
+                    if (url != null) openExternalOrNewTab(url)
+                }
+                override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
+                    if (v != null) capture(v, request?.url?.toString())
+                    return true
+                }
+                override fun shouldOverrideUrlLoading(v: WebView?, url: String?): Boolean {
+                    if (v != null) capture(v, url)
+                    return true
+                }
+            }
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+            transport.webView = temp
+            resultMsg.sendToTarget()
+            return true
+        }
+    }
+
+    private fun grantAudioCapture(req: PermissionRequest) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            try { req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) } catch (_: Throwable) { try { req.deny() } catch (_: Throwable) {} }
+            return
+        }
+        pendingAudioRequest?.let { try { it.deny() } catch (_: Throwable) {} }
+        pendingAudioRequest = req
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), PERMISSION_RECORD_AUDIO)
+    }
+
+    /** `window.open` targets: trusted local hosts become tabs, everything else leaves the app. */
+    private fun openExternalOrNewTab(rawUrl: String) {
+        val url = rawUrl.trim()
+        if (url.isEmpty()) return
+        val isHttp = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        if (isHttp && UrlRules.isTrustedLocalUrl(url, tabsToJsonString())) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                addAndShowTabForUrl(url)
+            }
+            return
+        }
+        runOnUiThread {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: ActivityNotFoundException) {
+                toast("Can't open link")
+            } catch (_: Throwable) {
+                toast("Can't open link")
+            }
+        }
+    }
+
+    private fun addAndShowTabForUrl(url: String) {
+        val normalized = normalizeUrl(url)
+        if (normalized.isEmpty()) return
+        val existing = tabs.firstOrNull { it.url == normalized }
+        if (existing != null) { showTab(existing.id); return }
+        val host = UrlRules.parseHostPort(normalized)?.first?.trim('[', ']') ?: "Link"
+        val (error, newId) = addTabFromInput(host, normalized, "")
+        if (error == null && newId != null) showTab(newId)
+    }
+
+    private fun clearErrorOverlay(tabId: String) {
+        errorOverlays.remove(tabId)?.let { overlay ->
+            try { webContainer.removeView(overlay) } catch (_: Throwable) {}
+        }
+        errorDetails.remove(tabId)
+        errorShown[tabId] = false
+        if (retryTabId == tabId) cancelRetry()
+        if (tabId == currentTabId) applyTabVisibility(tabId)
     }
 
     private fun loadFresh(id: String) {
         val tab = tabs.find { it.id == id } ?: return
-        webViews[id]?.loadUrl(tab.url)
+        cancelRetry()
+        clearErrorOverlay(id)
+        val existing = webViews[id]
+        if (existing == null) {
+            getOrCreateWebView(id)
+        } else {
+            tabUrls[id] = tab.url
+            existing.loadUrl(tab.url)
+        }
+        applyTabVisibility(id)
+        if (id == currentTabId) {
+            toolbarProgressLine.visibility = View.VISIBLE
+            toolbarProgressLine.animate().scaleX(0f).setDuration(0).start()
+        }
     }
 
-    private fun showErrorPage(id: String) {
-        val tab = tabs.find { it.id == id } ?: return
-        errorShown[id] = true
-        progressBars[id]?.isVisible = false
-        if (id == currentTabId) {
-            toolbarProgressLine.animate().scaleX(0f).setDuration(200).withEndAction {
-                toolbarProgressLine.visibility = View.GONE
-            }.start()
+    private fun showErrorPage(tabId: String, reason: String?) {
+        val tab = tabs.find { it.id == tabId } ?: return
+        errorOverlays.remove(tabId)?.let { old ->
+            try { webContainer.removeView(old) } catch (_: Throwable) {}
         }
-
-        // Remove any existing error overlay
-        val existingOverlay = webContainer.findViewById<View>(R.id.error_card)
-        existingOverlay?.let { webContainer.removeView(it) }
+        errorShown[tabId] = true
+        errorDetails[tabId] = reason ?: ""
+        webViews[tabId]?.isVisible = false
+        progressBars[tabId]?.isVisible = false
+        if (tabId == currentTabId) hideToolbarProgress()
 
         // Inflate glass error overlay
         val overlay = layoutInflater.inflate(R.layout.error_page_glass, webContainer, false)
         val errorTitle = overlay.findViewById<TextView>(R.id.errorTitle)
         val errorUrl = overlay.findViewById<TextView>(R.id.errorUrl)
+        val errorReason = overlay.findViewById<TextView>(R.id.errorReason)
         val btnRetry = overlay.findViewById<Button>(R.id.btn_retry)
+        val btnEditUrl = overlay.findViewById<Button>(R.id.btn_edit_url)
+        val btnScanPorts = overlay.findViewById<Button>(R.id.btn_scan_ports)
 
         errorTitle.text = "Can't reach ${tab.name}"
         errorUrl.text = tab.url
-
-        // Press animation for retry button (0.92 scale)
-        btnRetry.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(50).start()
-                    false
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
-                    false
-                }
-                else -> false
-            }
+        if (reason.isNullOrBlank()) {
+            errorReason.visibility = View.GONE
+        } else {
+            errorReason.visibility = View.VISIBLE
+            errorReason.text = reason
         }
 
+        applyPressAnim(btnRetry)
         btnRetry.setOnClickListener {
-            webContainer.removeView(overlay)
-            loadFresh(id)
+            cancelRetry()
+            clearErrorOverlay(tabId)
+            loadFresh(tabId)
         }
 
-        // Add overlay to webContainer centered
+        applyPressAnim(btnEditUrl)
+        btnEditUrl.setOnClickListener { showEditTabDialog(tabId) }
+
+        applyPressAnim(btnScanPorts)
+        btnScanPorts.setOnClickListener { showPortScannerDialog(tabId) }
+
+        overlay.isVisible = (tabId == currentTabId)
         webContainer.addView(overlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         ).apply { gravity = Gravity.CENTER })
+        errorOverlays[tabId] = overlay
+
+        if (tabId == currentTabId && isResumed) startRetryLoop(tabId, 0)
     }
 
-    private fun setUpDownloads(wv: WebView) {
-        wv.setDownloadListener { url, ua, disp, mime, _ ->
-            when {
-                url.startsWith("blob:") -> saveBlob(wv, url)
-                url.startsWith("data:") -> saveDataUrl(url)
-                else -> downloadWithManager(wv, url, ua, disp, mime)
+    private fun startRetryLoop(tabId: String, attempt: Int) {
+        if (!isResumed || isFinishing || isDestroyed) return
+        if (errorShown[tabId] != true) return
+        cancelRetry()
+        retryTabId = tabId
+        val delay = RETRY_DELAYS_MS[minOf(attempt, RETRY_DELAYS_MS.size - 1)]
+        retryFuture = try {
+            retryScheduler.schedule({ probeErrorTab(tabId, attempt) }, delay, TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun probeErrorTab(tabId: String, attempt: Int) {
+        val url = tabs.find { it.id == tabId }?.url ?: return
+        val reachable = CoreBridge.isUrlReachable(url, RETRY_PROBE_TIMEOUT_MS)
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (retryTabId != tabId || errorShown[tabId] != true || tabId != currentTabId || !isResumed) return@runOnUiThread
+            if (reachable) {
+                cancelRetry()
+                clearErrorOverlay(tabId)
+                loadFresh(tabId)
+            } else {
+                startRetryLoop(tabId, attempt + 1)
             }
         }
     }
 
-    private fun downloadWithManager(wv: WebView, url: String, ua: String?, disp: String?, mime: String?) {
+    private fun cancelRetry() {
+        try { retryFuture?.cancel(false) } catch (_: Throwable) {}
+        retryFuture = null
+        retryTabId = null
+    }
+
+    private fun setUpDownloads(wv: WebView, tabId: String) {
+        wv.setDownloadListener { url, ua, disp, mime, _ ->
+            when {
+                url.startsWith("blob:") -> saveBlob(wv, url, disp, mime)
+                url.startsWith("data:") -> saveDataUrl(tabId, url)
+                else -> downloadWithManager(wv, tabId, url, ua, disp, mime)
+            }
+        }
+    }
+
+    private fun downloadWithManager(wv: WebView, tabId: String, url: String, ua: String?, disp: String?, mime: String?) {
+        if (!isDownloadAllowed(tabId)) {
+            toast("Download blocked")
+            return
+        }
         withLegacyStoragePermission {
             val name = URLUtil.guessFileName(url, disp, mime)
             val req = DownloadManager.Request(Uri.parse(url)).apply {
@@ -1098,41 +1465,141 @@ class MainActivity : AppCompatActivity() {
         downloadReceiver = null
     }
 
-    private fun saveBlob(wv: WebView, url: String) {
-        val js = "(function(){fetch(${JSONObject.quote(url)}).then(r=>r.blob()).then(b=>{var reader=new FileReader();reader.onloadend=()=>AndroidSaver.saveBase64File(reader.result.split(',')[1],b.type);reader.readAsDataURL(b)})})()"
+    private fun saveBlob(wv: WebView, url: String, disp: String?, mime: String?) {
+        val suggested = URLUtil.guessFileName(url, disp, mime)
+        val js = "(function(){fetch(${JSONObject.quote(url)}).then(function(r){return r.blob()})" +
+            ".then(function(b){var reader=new FileReader();reader.onloadend=function(){" +
+            "AndroidSaver.saveBase64File(reader.result.split(',')[1],b.type,${JSONObject.quote(suggested)});};" +
+            "reader.readAsDataURL(b);}).catch(function(e){AndroidSaver.onDownloadError(String(e));});})()"
         wv.evaluateJavascript(js, null)
     }
 
-    private fun saveDataUrl(url: String) {
-        try {
-            val bytes = if (RustCore.available) {
-                RustCore.decodeDataUrl(url)
-            } else {
-                val comma = url.indexOf(',')
-                Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
-            }
-            writeAndToast(bytes, "download", "application/octet-stream")
-        } catch (e: Exception) { toast("Failed") }
+    /** Shared host gate for every download path; fails closed. */
+    private fun isDownloadAllowed(tabId: String): Boolean {
+        val originUrl = tabUrls[tabId] ?: tabs.find { it.id == tabId }?.url ?: ""
+        return CoreBridge.isAllowedDownloadHost(originUrl, tabsToJsonString())
     }
 
-    private inner class Saver(private val wv: WebView) {
-        @JavascriptInterface fun saveBase64File(b64: String?, mime: String?) {
-            if (activeWebView.url?.let { Uri.parse(it).host }?.let { it == "localhost" || it == "127.0.0.1" } == false) return
-            val bytes = Base64.decode(b64 ?: "", Base64.DEFAULT)
-            val type = mime ?: "application/octet-stream"
-            runOnUiThread { writeAndToast(bytes, "download_${System.currentTimeMillis()}", type) }
+    private fun saveDataUrl(tabId: String, url: String) {
+        if (!isDownloadAllowed(tabId)) {
+            toast("Download blocked")
+            return
+        }
+        val meta = CoreBridge.parseDataUrlMeta(url)
+        val mime = meta.optString("mime").takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        ioExecutor.execute {
+            try {
+                val bytes = CoreBridge.decodeDataUrl(url)
+                if (bytes.size.toLong() > MAX_DOWNLOAD_BYTES) {
+                    postToUi { toast("File too large (50 MB limit)") }
+                    return@execute
+                }
+                val name = sanitizeFilename("download_${System.currentTimeMillis()}", mime)
+                scheduleWrite(bytes, name, mime)
+            } catch (_: Throwable) {
+                postToUi { toast("Download failed") }
+            }
+        }
+    }
+
+    /** JS bridge. Holds only the tab id; never touches a WebView. */
+    private inner class Saver(private val tabId: String) {
+        @JavascriptInterface
+        fun saveBase64File(b64: String?, mime: String?) {
+            saveBase64File(b64, mime, "download_${System.currentTimeMillis()}")
+        }
+
+        @JavascriptInterface
+        fun saveBase64File(b64: String?, mime: String?, suggestedName: String?) {
+            if (!isDownloadAllowed(tabId)) {
+                postToUi { toast("Download blocked") }
+                return
+            }
+            val payload = b64 ?: ""
+            val compactLength = payload.count { !it.isWhitespace() }
+            val estimatedBytes = (compactLength / 4L) * 3L
+            if (estimatedBytes > MAX_DOWNLOAD_BYTES) {
+                postToUi { toast("File too large (50 MB limit)") }
+                return
+            }
+            val type = mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            val name = sanitizeFilename(suggestedName ?: "download_${System.currentTimeMillis()}", type)
+            ioExecutor.execute {
+                try {
+                    val bytes = Base64.decode(payload, Base64.DEFAULT)
+                    if (bytes.size.toLong() > MAX_DOWNLOAD_BYTES) {
+                        postToUi { toast("File too large (50 MB limit)") }
+                        return@execute
+                    }
+                    scheduleWrite(bytes, name, type)
+                } catch (_: Throwable) {
+                    postToUi { toast("Download failed") }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onDownloadError(message: String?) {
+            Log.w(TAG, "Blob download failed: $message")
+            postToUi { toast("Download failed") }
+        }
+    }
+
+    /** Strip path separators, `..` and control characters; add the extension for [mime] when missing. */
+    private fun sanitizeFilename(input: String?, mime: String): String {
+        var name = (input ?: "").trim().replace('\\', '/').substringAfterLast('/')
+        name = name.replace("..", "")
+        name = name.filter { c ->
+            val code = c.code
+            code >= 0x20 && code != 0x7F && c !in "/\\:*?\"<>|"
+        }.trim('.', ' ')
+        if (name.isEmpty()) name = "download"
+        if (!name.contains('.')) {
+            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            if (!ext.isNullOrBlank()) name = "$name.$ext"
+        }
+        return name
+    }
+
+    /** Request legacy storage permission on the UI thread, then write on the IO executor. */
+    private fun scheduleWrite(bytes: ByteArray, name: String, mime: String) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+                try { ioExecutor.execute { writeAndToast(bytes, name, mime) } } catch (_: Throwable) {}
+            } else {
+                pendingAfterPermission = {
+                    try { ioExecutor.execute { writeAndToast(bytes, name, mime) } } catch (_: Throwable) {}
+                }
+                requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), PERMISSION_WRITE_STORAGE)
+            }
+        }
+    }
+
+    private fun postToUi(action: () -> Unit) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            action()
         }
     }
 
     private fun writeAndToast(bytes: ByteArray, name: String, mime: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val uri = insertIntoMediaStore(bytes, name, mime)
-            if (uri != null) toast("Saved to Downloads")
-        } else withLegacyStoragePermission {
-            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val file = File(dir, name)
-            FileOutputStream(file).use { it.write(bytes) }
-            toast("Saved: $name")
+        val saved = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                insertIntoMediaStore(bytes, name, mime) != null
+            } else {
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val file = File(dir, name)
+                FileOutputStream(file).use { it.write(bytes) }
+                true
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Download write failed", t)
+            false
+        }
+        postToUi {
+            if (saved) toast("Saved: $name") else toast("Download failed")
         }
     }
 
@@ -1154,7 +1621,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, gr: IntArray) {
         super.onRequestPermissionsResult(rc, p, gr)
-        if (rc == PERMISSION_WRITE_STORAGE && gr.firstOrNull() == PackageManager.PERMISSION_GRANTED) { pendingAfterPermission?.invoke(); pendingAfterPermission = null }
+        if (rc == PERMISSION_WRITE_STORAGE && gr.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            pendingAfterPermission?.invoke()
+            pendingAfterPermission = null
+        } else if (rc == PERMISSION_WRITE_STORAGE) {
+            pendingAfterPermission = null
+        }
+        if (rc == PERMISSION_RECORD_AUDIO) {
+            val req = pendingAudioRequest
+            pendingAudioRequest = null
+            if (req != null) {
+                try {
+                    if (gr.firstOrNull() == PackageManager.PERMISSION_GRANTED) req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    else req.deny()
+                } catch (_: Throwable) {}
+            }
+        }
     }
 
     private fun onFilesPicked(uris: List<Uri>) {
@@ -1175,37 +1657,26 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean { menuInflater.inflate(R.menu.menu_main, menu); return true }
-
-    private fun getTabIconResource(emoji: String): Int {
-        return when (emoji) {
-            "💬" -> R.drawable.ic_chat
-            "💻" -> R.drawable.ic_cloudcli
-            else -> R.drawable.ic_tab
-        }
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (drawerToggle.onOptionsItemSelected(item)) return true
-        if (item.itemId == R.id.action_reload) {
-            if (errorShown[currentTabId] == true) loadFresh(currentTabId)
-            else webViews[currentTabId]?.reload()
-            return true
-        }
-        return super.onOptionsItemSelected(item)
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_CURRENT_TAB_ID, currentTabId)
     }
 
     override fun onDestroy() {
+        isResumed = false
+        cancelRetry()
+        pendingAudioRequest?.let { try { it.deny() } catch (_: Throwable) {} }
+        pendingAudioRequest = null
+        pendingAfterPermission = null
         unregisterDownloadReceiver()
-        webViews.values.forEach { it.destroy() }
+        webViews.values.forEach { try { it.destroy() } catch (_: Throwable) {} }
+        webViews.clear()
+        errorOverlays.clear()
+        try { ioExecutor.shutdownNow() } catch (_: Throwable) {}
+        try { healthExecutor.shutdownNow() } catch (_: Throwable) {}
+        try { retryScheduler.shutdownNow() } catch (_: Throwable) {}
         super.onDestroy()
     }
 
-    private val activeWebView: WebView get() = webViews[currentTabId] ?: throw IllegalStateException("No active WebView")
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
 }

@@ -21,8 +21,8 @@ class TabManager(context: Context) {
         }
         if (jsonStr == null) {
             val defaults = mutableListOf(
-                Tab(name = "Chat", url = "http://localhost:5173/models/chat", emoji = "💬"),
-                Tab(name = "CloudCLI", url = "http://localhost:4001", emoji = "☁️")
+                Tab(name = "Chat", url = "http://172.28.2.2:3001/models/chat", emoji = "💬"),
+                Tab(name = "CloudCLI", url = "http://172.28.2.2:3002", emoji = "☁️")
             )
             saveTabs(defaults)
             return defaults

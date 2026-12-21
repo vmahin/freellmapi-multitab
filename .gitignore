@@ -18,6 +18,7 @@ out/
 *.ap_
 
 # Signing
+keystore.properties
 *.jks
 *.keystore
 *.p12

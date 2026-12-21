@@ -2,10 +2,12 @@
 //!
 //! Every function takes and returns plain strings (JSON for structured data)
 //! so the Kotlin side stays small and the bridge carries no Android types.
+//! Every entry point is guarded with `catch_unwind`: a Rust panic becomes a
+//! Java `RuntimeException` instead of unwinding across the FFI boundary.
 
 use freellmapi_core as core;
 use jni::objects::{JClass, JString};
-use jni::sys::{jint, jobject, jstring};
+use jni::sys::{jboolean, jint, jobject, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
@@ -27,6 +29,16 @@ fn fail(env: &mut JNIEnv, msg: &str) -> jstring {
     std::ptr::null_mut()
 }
 
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
+    }
+}
+
 fn tabs_from_str(env: &mut JNIEnv, s: &JString) -> Result<Vec<core::Tab>, String> {
     let text = get_string(env, s)?;
     core::parse_tabs_array(&text)
@@ -44,16 +56,49 @@ fn optional_string(env: &mut JNIEnv, s: &JString) -> Result<Option<String>, Stri
     }
 }
 
+/// Run a string-returning JNI body with a panic guard. `Ok(Ok(s))` returns the
+/// string, `Ok(Err(e))` throws a RuntimeException, and a panic is caught and
+/// thrown as a RuntimeException too (returning null).
+fn string_result<F>(env: &mut JNIEnv, f: F) -> jstring
+where
+    F: FnOnce(&mut JNIEnv) -> Result<String, String>,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(env))) {
+        Ok(Ok(s)) => new_string(&mut *env, s),
+        Ok(Err(e)) => fail(&mut *env, &e),
+        Err(payload) => {
+            let msg = format!("Rust panic: {}", panic_message(payload.as_ref()));
+            fail(&mut *env, &msg)
+        }
+    }
+}
+
+/// Run a body that returns a JNI raw jobject pointer, returning `null` on panic
+/// and throwing a RuntimeException.
+fn object_result<F>(env: &mut JNIEnv, f: F) -> jobject
+where
+    F: FnOnce(&mut JNIEnv) -> jobject,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(env))) {
+        Ok(p) => p,
+        Err(payload) => {
+            let msg = format!("Rust panic: {}", panic_message(payload.as_ref()));
+            let _ = env.throw_new("java/lang/RuntimeException", msg);
+            std::ptr::null_mut()
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_freellmapi_multitab_RustCore_normalizeUrl(
     mut env: JNIEnv,
     _class: JClass,
     url: JString,
 ) -> jstring {
-    match get_string(&mut env, &url) {
-        Ok(u) => new_string(&mut env, core::normalize_url(&u)),
-        Err(e) => fail(&mut env, &e),
-    }
+    string_result(&mut env, |env| {
+        let u = get_string(env, &url)?;
+        Ok(core::normalize_url(&u))
+    })
 }
 
 /// Serialize one tab: `{id, name, url, emoji}` in that key order.
@@ -66,19 +111,15 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_tabToJson(
     url: JString,
     emoji: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
+    string_result(&mut env, |env| {
         let tab = core::Tab {
-            id: get_string(&mut env, &id)?,
-            name: get_string(&mut env, &name)?,
-            url: get_string(&mut env, &url)?,
-            emoji: optional_string(&mut env, &emoji)?.filter(|e| !e.is_empty()),
+            id: get_string(env, &id)?,
+            name: get_string(env, &name)?,
+            url: get_string(env, &url)?,
+            emoji: optional_string(env, &emoji)?.filter(|e| !e.is_empty()),
         };
         Ok(tab.to_json().to_string())
-    })();
-    match result {
-        Ok(s) => new_string(&mut env, s),
-        Err(e) => fail(&mut env, &e),
-    }
+    })
 }
 
 /// Validate one tab JSON object and return its canonical form.
@@ -88,17 +129,13 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_tabFromJson(
     _class: JClass,
     json: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let text = get_string(&mut env, &json)?;
+    string_result(&mut env, |env| {
+        let text = get_string(env, &json)?;
         let value: Value =
             serde_json::from_str(&text).map_err(|e| format!("JSONException: {e}"))?;
         let tab = core::Tab::from_json(&value)?;
         Ok(tab.to_json().to_string())
-    })();
-    match result {
-        Ok(s) => new_string(&mut env, s),
-        Err(e) => fail(&mut env, &e),
-    }
+    })
 }
 
 /// Parse saved `tabs_list` JSON (null → default tabs) and return the canonical JSON array.
@@ -108,15 +145,15 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_tabsFromJson(
     _class: JClass,
     json: JString,
 ) -> jstring {
-    let result = if json.is_null() {
-        Ok(core::default_tabs())
-    } else {
-        get_string(&mut env, &json).and_then(|s| core::parse_tabs_array(&s))
-    };
-    match result {
-        Ok(tabs) => new_string(&mut env, core::tabs_to_json_string(&tabs)),
-        Err(e) => fail(&mut env, &e),
-    }
+    string_result(&mut env, |env| {
+        let tabs = if json.is_null() {
+            core::default_tabs()
+        } else {
+            let s = get_string(env, &json)?;
+            core::parse_tabs_array(&s)?
+        };
+        Ok(core::tabs_to_json_string(&tabs))
+    })
 }
 
 /// Parse a JSON array of tabs and return its canonical JSON string.
@@ -126,10 +163,10 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_tabsToJson(
     _class: JClass,
     json: JString,
 ) -> jstring {
-    match tabs_from_str(&mut env, &json) {
-        Ok(tabs) => new_string(&mut env, core::tabs_to_json_string(&tabs)),
-        Err(e) => fail(&mut env, &e),
-    }
+    string_result(&mut env, |env| {
+        let tabs = tabs_from_str(env, &json)?;
+        Ok(core::tabs_to_json_string(&tabs))
+    })
 }
 
 /// Add a tab. Returns `{"ok":true,"tab":{...},"tabs":[...]}` or `{"ok":false,"error":"invalid"|"duplicate"}`.
@@ -142,11 +179,11 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_addTab(
     url: JString,
     emoji: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let mut tabs = tabs_from_str(&mut env, &tabs_json)?;
-        let name = get_string(&mut env, &name)?;
-        let url = get_string(&mut env, &url)?;
-        let emoji = optional_string(&mut env, &emoji)?;
+    string_result(&mut env, |env| {
+        let mut tabs = tabs_from_str(env, &tabs_json)?;
+        let name = get_string(env, &name)?;
+        let url = get_string(env, &url)?;
+        let emoji = optional_string(env, &emoji)?;
         let out = match core::add_tab(&mut tabs, &name, &url, emoji.as_deref()) {
             core::AddTabResult::Added(tab) => {
                 json!({"ok": true, "tab": tab.to_json(), "tabs": tabs_array(&tabs)})
@@ -155,14 +192,11 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_addTab(
             core::AddTabResult::DuplicateUrl => json!({"ok": false, "error": "duplicate"}),
         };
         Ok(out.to_string())
-    })();
-    match result {
-        Ok(s) => new_string(&mut env, s),
-        Err(e) => fail(&mut env, &e),
-    }
+    })
 }
 
-/// Edit a tab. Returns `{"ok":true,"tab":{...},"urlChanged":bool,"tabs":[...]}` or `{"ok":false,"error":"invalid"}`.
+/// Edit a tab. Returns `{"ok":true,"tab":{...},"urlChanged":bool,"tabs":[...]}` or
+/// `{"ok":false,"error":"invalid"|"duplicate"}`.
 #[no_mangle]
 pub extern "system" fn Java_com_freellmapi_multitab_RustCore_editTab(
     mut env: JNIEnv,
@@ -173,11 +207,11 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_editTab(
     url: JString,
     emoji: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let mut tabs = tabs_from_str(&mut env, &tabs_json)?;
-        let name = get_string(&mut env, &name)?;
-        let url = get_string(&mut env, &url)?;
-        let emoji = optional_string(&mut env, &emoji)?;
+    string_result(&mut env, |env| {
+        let mut tabs = tabs_from_str(env, &tabs_json)?;
+        let name = get_string(env, &name)?;
+        let url = get_string(env, &url)?;
+        let emoji = optional_string(env, &emoji)?;
         let out = if index < 0 {
             json!({"ok": false, "error": "invalid"})
         } else {
@@ -189,14 +223,11 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_editTab(
                     "tabs": tabs_array(&tabs),
                 }),
                 core::EditTabResult::InvalidInput => json!({"ok": false, "error": "invalid"}),
+                core::EditTabResult::DuplicateUrl => json!({"ok": false, "error": "duplicate"}),
             }
         };
         Ok(out.to_string())
-    })();
-    match result {
-        Ok(s) => new_string(&mut env, s),
-        Err(e) => fail(&mut env, &e),
-    }
+    })
 }
 
 /// Delete a tab. Returns `{"ok":true,"tabs":[...],"nextActiveTabId":string|null}` or `{"ok":false,"error":"last"|"notFound"}`.
@@ -208,9 +239,9 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_deleteTab(
     index: jint,
     current_tab_id: JString,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let mut tabs = tabs_from_str(&mut env, &tabs_json)?;
-        let current = optional_string(&mut env, &current_tab_id)?;
+    string_result(&mut env, |env| {
+        let mut tabs = tabs_from_str(env, &tabs_json)?;
+        let current = optional_string(env, &current_tab_id)?;
         let out = if index < 0 {
             json!({"ok": false, "error": "notFound"})
         } else {
@@ -225,11 +256,7 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_deleteTab(
             }
         };
         Ok(out.to_string())
-    })();
-    match result {
-        Ok(s) => new_string(&mut env, s),
-        Err(e) => fail(&mut env, &e),
-    }
+    })
 }
 
 /// Move a tab. Returns `{"ok":true,"tabs":[...],"newIndex":n}` or `{"ok":false,"error":"outOfRange"}`.
@@ -241,8 +268,8 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_moveTab(
     index: jint,
     direction: jint,
 ) -> jstring {
-    let result = (|| -> Result<String, String> {
-        let mut tabs = tabs_from_str(&mut env, &tabs_json)?;
+    string_result(&mut env, |env| {
+        let mut tabs = tabs_from_str(env, &tabs_json)?;
         let out = if index < 0 {
             json!({"ok": false, "error": "outOfRange"})
         } else {
@@ -256,32 +283,132 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_moveTab(
             }
         };
         Ok(out.to_string())
-    })();
-    match result {
-        Ok(s) => new_string(&mut env, s),
-        Err(e) => fail(&mut env, &e),
-    }
+    })
 }
 
-/// Decode a `data:` URL's base64 payload; throws on invalid base64.
+/// Decode a `data:` URL's payload (base64 or percent-encoded); throws on bad base64.
 #[no_mangle]
 pub extern "system" fn Java_com_freellmapi_multitab_RustCore_decodeDataUrl(
     mut env: JNIEnv,
     _class: JClass,
     url: JString,
 ) -> jobject {
-    let result = get_string(&mut env, &url).and_then(|u| core::decode_data_url(&u));
-    match result {
-        Ok(bytes) => match env.byte_array_from_slice(&bytes) {
-            Ok(arr) => arr.into_raw(),
+    object_result(&mut env, |env| {
+        let result = get_string(env, &url).and_then(|u| core::decode_data_url(&u));
+        match result {
+            Ok(bytes) => match env.byte_array_from_slice(&bytes) {
+                Ok(arr) => arr.into_raw(),
+                Err(e) => {
+                    let _ = env.throw_new("java/lang/RuntimeException", format!("JNI error: {e}"));
+                    std::ptr::null_mut()
+                }
+            },
             Err(e) => {
-                let _ = env.throw_new("java/lang/RuntimeException", format!("JNI error: {e}"));
+                let _ = env.throw_new("java/lang/IllegalArgumentException", e);
                 std::ptr::null_mut()
             }
-        },
-        Err(e) => {
-            let _ = env.throw_new("java/lang/IllegalArgumentException", e);
-            std::ptr::null_mut()
+        }
+    })
+}
+
+/// `{"url","host","port","reachable","latencyMs"|null,"httpStatus"|null,"error"|null}`.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_checkUrlHealth(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    timeout_ms: jint,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let u = get_string(env, &url)?;
+        let status = core::health::check_url_health(&u, timeout_ms);
+        Ok(status.to_json().to_string())
+    })
+}
+
+/// Array of health objects (same shape plus `tabId` and `name`), in input order.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_checkTabsHealth(
+    mut env: JNIEnv,
+    _class: JClass,
+    tabs_json: JString,
+    timeout_ms: jint,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let tabs = tabs_from_str(env, &tabs_json)?;
+        let results = core::health::check_tabs_health(&tabs, timeout_ms);
+        let array = Value::Array(results.iter().map(|r| r.to_json()).collect());
+        Ok(array.to_string())
+    })
+}
+
+/// Array of `{"host","port","url","name","emoji","latencyMs","httpStatus","title","server","alreadyAdded"}`.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_scanPorts(
+    mut env: JNIEnv,
+    _class: JClass,
+    hosts_json: JString,
+    ports_json: JString,
+    existing_urls_json: JString,
+    timeout_ms: jint,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let hosts = optional_string(env, &hosts_json)?;
+        let ports = optional_string(env, &ports_json)?;
+        let existing = optional_string(env, &existing_urls_json)?;
+        let services = core::health::scan_ports(
+            hosts.as_deref(),
+            ports.as_deref(),
+            existing.as_deref(),
+            timeout_ms,
+        );
+        let array = Value::Array(services.iter().map(|s| s.to_json()).collect());
+        Ok(array.to_string())
+    })
+}
+
+/// True only when `url`'s host is a configured tab host or a local/private host.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_isAllowedDownloadHost(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    tabs_json: JString,
+) -> jboolean {
+    let body =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<bool, String> {
+            if url.is_null() {
+                return Ok(false);
+            }
+            let u = get_string(&mut env, &url)?;
+            let tabs = optional_string(&mut env, &tabs_json)?;
+            Ok(core::is_allowed_download_host(&u, tabs.as_deref()))
+        }));
+    match body {
+        Ok(Ok(true)) => JNI_TRUE,
+        Ok(Ok(false)) => JNI_FALSE,
+        Ok(Err(e)) => {
+            let _ = env.throw_new("java/lang/RuntimeException", e);
+            JNI_FALSE
+        }
+        Err(payload) => {
+            let msg = format!("Rust panic: {}", panic_message(payload.as_ref()));
+            let _ = env.throw_new("java/lang/RuntimeException", msg);
+            JNI_FALSE
         }
     }
+}
+
+/// `{"mime":str,"isBase64":bool}` for a `data:` URL.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_parseDataUrlMeta(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let u = get_string(env, &url)?;
+        let (mime, is_base64) = core::parse_data_url_meta(&u);
+        Ok(json!({"mime": mime, "isBase64": is_base64}).to_string())
+    })
 }

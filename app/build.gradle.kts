@@ -3,6 +3,23 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing comes from environment variables or a gitignored keystore.properties
+// at the repo root. When none are present the release build is left unsigned.
+val signingProps = java.util.Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun signingValue(envName: String, propName: String): String? =
+    (System.getenv(envName) ?: signingProps.getProperty(propName))?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFile = signingValue("FREELLM_STORE_FILE", "storeFile")?.let { file(it) }?.takeIf { it.exists() }
+val releaseStorePassword = signingValue("FREELLM_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingValue("FREELLM_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("FREELLM_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = releaseStoreFile != null && releaseStorePassword != null &&
+    releaseKeyAlias != null && releaseKeyPassword != null
+
 android {
     namespace = "com.freellmapi.multitab"
     compileSdk = 36
@@ -12,8 +29,8 @@ android {
         applicationId = "com.freellmapi.multitab"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     buildFeatures {
@@ -30,11 +47,13 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = file(System.getProperty("user.home") + "/freellmapi-release.jks")
-            storePassword = "freellmapi123"
-            keyAlias = "freellmapi"
-            keyPassword = "freellmapi123"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -43,12 +62,15 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

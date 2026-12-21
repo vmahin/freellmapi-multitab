@@ -70,4 +70,29 @@ object RustCore {
 
     /** Decode a `data:` URL's base64 payload; throws IllegalArgumentException on bad base64. */
     @JvmStatic external fun decodeDataUrl(url: String): ByteArray
+
+    /**
+     * Returns `{"url","host","port","reachable","latencyMs"|null,"httpStatus"|null,"error"|null}`.
+     */
+    @JvmStatic external fun checkUrlHealth(url: String, timeoutMs: Int): String
+
+    /** Array of health objects (same shape plus `tabId` and `name`). */
+    @JvmStatic external fun checkTabsHealth(tabsJson: String, timeoutMs: Int): String
+
+    /**
+     * Returns an array of `{"host","port","url","name","emoji","latencyMs","httpStatus",
+     * "title","server","alreadyAdded"}`.
+     */
+    @JvmStatic external fun scanPorts(
+        hostsJson: String,
+        portsJson: String,
+        existingUrlsJson: String,
+        timeoutMs: Int
+    ): String
+
+    /** True only when `url`'s host is a configured tab host or a local/private host. */
+    @JvmStatic external fun isAllowedDownloadHost(url: String, tabsJson: String): Boolean
+
+    /** Returns `{"mime":str,"isBase64":bool}`. */
+    @JvmStatic external fun parseDataUrlMeta(url: String): String
 }

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Drawer panel: gradient fill, 1dp stroke, top hairline -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Panel background: gradient #E60F1B33 (top) to #F2121620 (bottom) -->
     <item>
@@ -11,30 +12,17 @@
             <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Gradient stroke: 1dp, accent gradient top to bottom -->
+    <!-- 1dp solid stroke -->
     <item>
         <shape android:shape="rectangle">
-            <stroke android:width="1dp" />
-            <gradient
-                android:type="linear"
-                android:startColor="@color/glass_border_top"
-                android:endColor="@color/glass_border_bottom"
-                android:angle="270" />
+            <stroke android:width="1dp" android:color="#33FFFFFF" />
             <corners android:radius="28dp" />
         </shape>
     </item>
-    <!-- Top inner highlight -->
-    <item
-        android:top="1dp"
-        android:bottom="200dp"
-        android:left="1dp"
-        android:right="1dp">
+    <!-- Top hairline highlight -->
+    <item android:gravity="top" android:height="1dp" android:left="1dp" android:right="1dp">
         <shape android:shape="rectangle">
-            <gradient
-                android:type="linear"
-                android:startColor="@color/glass_highlight"
-                android:endColor="@android:color/transparent"
-                android:angle="270" />
+            <solid android:color="#22FFFFFF" />
             <corners
                 android:topLeftRadius="27dp"
                 android:topRightRadius="27dp"

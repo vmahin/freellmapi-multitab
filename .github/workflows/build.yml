@@ -53,6 +53,14 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust core
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Test Rust core
         working-directory: rust
         run: cargo test --workspace
