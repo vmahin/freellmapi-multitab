@@ -26,6 +26,7 @@ pub const DEFAULT_CLOUDCLI_URL: &str = "http://172.28.2.2:3002";
 pub const DEFAULT_CLOUDCLI_EMOJI: &str = "☁️";
 
 pub mod health;
+pub mod transfer;
 
 /// Kotlin `String.trim()`: Java's `Character.isWhitespace(c) || isSpaceChar(c)`.
 ///

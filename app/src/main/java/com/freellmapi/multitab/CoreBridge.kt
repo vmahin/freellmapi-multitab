@@ -111,4 +111,67 @@ object CoreBridge {
         }
         return UrlRules.decodeDataUrlFallback(url)
     }
+
+    // --- Transfer helpers (upload picker + download engine) ---
+
+    /** MIME list for the picker; the any-file wildcard whenever a file could be hidden. */
+    fun resolveAcceptTypes(rawTypes: Array<String>?): List<String> {
+        if (rawTypes.isNullOrEmpty()) return listOf("*/*")
+        if (RustCore.available) {
+            try {
+                val json = RustCore.resolveAcceptTypes(TransferRules.acceptTypesJson(rawTypes))
+                val arr = org.json.JSONArray(json)
+                val out = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }?.let { out.add(it) }
+                }
+                if (out.isNotEmpty()) return out
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return TransferRules.resolveAcceptTypes(rawTypes)
+    }
+
+    fun isSafePickerFilter(resolved: List<String>): Boolean {
+        if (RustCore.available) {
+            try {
+                val arr = org.json.JSONArray()
+                resolved.forEach { arr.put(it) }
+                return RustCore.isSafePickerFilter(arr.toString())
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return TransferRules.isSafePickerFilter(resolved)
+    }
+
+    /** The filter to use for a picker: media-only when safe, otherwise the any-file wildcard. */
+    fun pickerMimeTypes(rawTypes: Array<String>?): List<String> {
+        val resolved = resolveAcceptTypes(rawTypes)
+        return if (isSafePickerFilter(resolved)) resolved else listOf("*/*")
+    }
+
+    fun sanitizeFilename(name: String?, mime: String?, fallback: String = "download"): String {
+        if (RustCore.available) {
+            try {
+                return RustCore.sanitizeFilename(name, mime, fallback)
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return TransferRules.sanitizeFilename(name, mime, fallback)
+    }
+
+    fun parseContentDispositionFilename(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        if (RustCore.available) {
+            try {
+                return RustCore.parseContentDispositionFilename(header).ifEmpty { null }
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return TransferRules.parseContentDispositionFilename(header)
+    }
 }

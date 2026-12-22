@@ -6,6 +6,9 @@
     <!-- Microphone access is only granted to trusted local tabs after an in-app prompt. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Download progress notifications (API 33+ asks at the first download). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Only needed on API <= 28, where MediaStore inserts into Downloads are not
          allowed for an app's own downloads. Scoped with maxSdkVersion so API 29+
          (which uses MediaStore with no permission) never requests it. -->

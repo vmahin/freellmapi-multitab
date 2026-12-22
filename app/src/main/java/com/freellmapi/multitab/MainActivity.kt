@@ -1,6 +1,7 @@
 package com.freellmapi.multitab
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
@@ -20,7 +21,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Message
-import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
@@ -90,7 +90,6 @@ class MainActivity : AppCompatActivity() {
         const val PERMISSION_RECORD_AUDIO = 2002
         const val JS_BRIDGE = "AndroidSaver"
         const val KEY_CURRENT_TAB_ID = "current_tab_id"
-        const val MAX_DOWNLOAD_BYTES = 50L * 1024L * 1024L
         const val HEALTH_TIMEOUT_MS = 3000
         const val RETRY_PROBE_TIMEOUT_MS = 3000
         const val PAYLOAD_HEALTH = "health"
@@ -127,12 +126,19 @@ class MainActivity : AppCompatActivity() {
     private var currentTabId: String = ""
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
-    private var downloadReceiver: BroadcastReceiver? = null
     private var pendingAfterPermission: (() -> Unit)? = null
     private var pendingAudioRequest: PermissionRequest? = null
 
     // Background work: one executor for IO (downloads, scanner), one for health, one scheduler for retry.
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val downloadEngine by lazy {
+        DownloadEngine(
+            activity = this,
+            executor = ioExecutor,
+            isAllowed = { tabId -> isDownloadAllowed(tabId) },
+            toast = { message -> toast(message) }
+        )
+    }
     private val healthExecutor = Executors.newSingleThreadExecutor()
     private val retryScheduler = Executors.newSingleThreadScheduledExecutor()
     private var healthCheckInFlight = false
@@ -142,8 +148,14 @@ class MainActivity : AppCompatActivity() {
     private var retryTabId: String? = null
     private var retryFuture: ScheduledFuture<*>? = null
 
-    private val singleFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onFilesPicked(listOfNotNull(it)) }
-    private val multipleFilesLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { onFilesPicked(it) }
+    // OWN picker launchers: we control intent.type and omit EXTRA_MIME_TYPES entirely.
+    // ActivityResultContracts.OpenDocument would put acceptTypes straight into
+    // EXTRA_MIME_TYPES, which OEM DocumentsUI builds (TECNO/HiOS) use to gray out
+    // every file whose MediaStore type does not match.
+    private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        onPickerResult(result.resultCode, result.data)
+    }
+
     private var imeVisible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,6 +185,7 @@ class MainActivity : AppCompatActivity() {
         webContainer = findViewById(R.id.webContainer)
         mainContentView = findViewById(R.id.main_content) ?: findViewById(R.id.root)
 
+        downloadEngine.registerCancelReceiver()
         setUpDrawer()
         setUpBackHandling()
         applyInsetsFallback()
@@ -237,6 +250,9 @@ class MainActivity : AppCompatActivity() {
                 outRect.right = dp12
             }
         })
+
+        // Downloads list
+        findViewById<Button>(R.id.btn_downloads)?.setOnClickListener { showDownloads() }
 
         // Reset to defaults button click
         findViewById<Button>(R.id.btn_reset_defaults)?.setOnClickListener {
@@ -1127,6 +1143,8 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageFinished(v: WebView?, u: String?) {
             val id = tabId
+            // Idempotent: the script guards itself with window.__freellmDlHooked.
+            try { v?.evaluateJavascript(DownloadScripts.injected(), null) } catch (_: Throwable) {}
             if (u != null) tabUrls[id] = u
             progressBars[id]?.isVisible = false
             if (id == currentTabId) {
@@ -1201,13 +1219,17 @@ class MainActivity : AppCompatActivity() {
 
         override fun onShowFileChooser(wv: WebView?, cb: ValueCallback<Array<Uri>>?, p: FileChooserParams?): Boolean {
             if (cb == null || p == null) return false
-            fileCallback?.onReceiveValue(null)
+            // Never leak a pending callback: Chromium freezes the page's input until it answers.
+            try { fileCallback?.onReceiveValue(null) } catch (_: Throwable) {}
             fileCallback = cb
             return try {
-                if (p.mode == FileChooserParams.MODE_OPEN_MULTIPLE) multipleFilesLauncher.launch(p.acceptTypes)
-                else singleFileLauncher.launch(p.acceptTypes)
-                true
-            } catch (e: Exception) { fileCallback = null; false }
+                launchFilePicker(p)
+            } catch (t: Throwable) {
+                Log.w(TAG, "file chooser failed", t)
+                finishFilePick(null)
+                toast("File picker unavailable")
+                false
+            }
         }
 
         override fun onPermissionRequest(request: PermissionRequest?) {
@@ -1417,57 +1439,27 @@ class MainActivity : AppCompatActivity() {
     private fun setUpDownloads(wv: WebView, tabId: String) {
         wv.setDownloadListener { url, ua, disp, mime, _ ->
             when {
-                url.startsWith("blob:") -> saveBlob(wv, url, disp, mime)
-                url.startsWith("data:") -> saveDataUrl(tabId, url)
-                else -> downloadWithManager(tabId, url, ua, disp, mime)
+                url.startsWith("blob:") -> {
+                    // Same 256 KB slice streamer as the click hook; never reads the blob whole.
+                    val suggested = CoreBridge.parseContentDispositionFilename(disp)
+                        ?: android.webkit.URLUtil.guessFileName(url, disp, mime)
+                    wv.evaluateJavascript(
+                        DownloadScripts.blobFallbackScript(url, suggested), null
+                    )
+                }
+                url.startsWith("data:") -> downloadEngine.saveDataUrl(tabId, url)
+                url.startsWith("http://", true) || url.startsWith("https://", true) ->
+                    downloadEngine.downloadWithHttp(
+                        tabId = tabId,
+                        url = url,
+                        userAgent = ua,
+                        referer = tabUrls[tabId],
+                        mime = mime,
+                        disposition = disp
+                    )
+                else -> downloadEngine.downloadWithManager(tabId, url, ua, disp, mime)
             }
         }
-    }
-
-    private fun downloadWithManager(tabId: String, url: String, ua: String?, disp: String?, mime: String?) {
-        if (!isDownloadAllowed(tabId)) {
-            toast("Download blocked")
-            return
-        }
-        withLegacyStoragePermission {
-            val name = URLUtil.guessFileName(url, disp, mime)
-            val req = DownloadManager.Request(Uri.parse(url)).apply {
-                if (ua != null) addRequestHeader("User-Agent", ua)
-                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-                if (mime != null) setMimeType(mime)
-                setTitle(name)
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            }
-            val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
-            dm?.let { registerDownloadReceiver(it.enqueue(req), name) }
-        }
-    }
-
-    private fun registerDownloadReceiver(id: Long, name: String) {
-        unregisterDownloadReceiver()
-        downloadReceiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, i: Intent?) {
-                if (i?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) == id) { unregisterDownloadReceiver(); toast("Saved: $name") }
-            }
-        }
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(downloadReceiver, filter)
-    }
-
-    private fun unregisterDownloadReceiver() {
-        downloadReceiver?.let { try { unregisterReceiver(it) } catch (e: Exception) {} }
-        downloadReceiver = null
-    }
-
-    private fun saveBlob(wv: WebView, url: String, disp: String?, mime: String?) {
-        val suggested = URLUtil.guessFileName(url, disp, mime)
-        val js = "(function(){fetch(${JSONObject.quote(url)}).then(function(r){return r.blob()})" +
-            ".then(function(b){var reader=new FileReader();reader.onloadend=function(){" +
-            "AndroidSaver.saveBase64File(reader.result.split(',')[1],b.type,${JSONObject.quote(suggested)});};" +
-            "reader.readAsDataURL(b);}).catch(function(e){AndroidSaver.onDownloadError(String(e));});})()"
-        wv.evaluateJavascript(js, null)
     }
 
     /** Shared host gate for every download path; fails closed. */
@@ -1476,30 +1468,32 @@ class MainActivity : AppCompatActivity() {
         return CoreBridge.isAllowedDownloadHost(originUrl, tabsToJsonString())
     }
 
-    private fun saveDataUrl(tabId: String, url: String) {
-        if (!isDownloadAllowed(tabId)) {
-            toast("Download blocked")
-            return
-        }
-        val meta = CoreBridge.parseDataUrlMeta(url)
-        val mime = meta.optNonNullString("mime") ?: "application/octet-stream"
-        ioExecutor.execute {
-            try {
-                val bytes = CoreBridge.decodeDataUrl(url)
-                if (bytes.size.toLong() > MAX_DOWNLOAD_BYTES) {
-                    postToUi { toast("File too large (50 MB limit)") }
-                    return@execute
-                }
-                val name = sanitizeFilename("download_${System.currentTimeMillis()}", mime)
-                scheduleWrite(bytes, name, mime)
-            } catch (_: Throwable) {
-                postToUi { toast("Download failed") }
-            }
+    private fun postToUi(action: () -> Unit) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            action()
         }
     }
 
     /** JS bridge. Holds only the tab id; never touches a WebView. */
     private inner class Saver(private val tabId: String) {
+        @JavascriptInterface
+        fun beginStreamDownload(suggestedName: String?, mime: String?, totalBytes: Long): String =
+            downloadEngine.beginStreamDownload(tabId, suggestedName, mime, totalBytes)
+
+        @JavascriptInterface
+        fun writeStreamChunk(sessionId: String?, base64Chunk: String?): Boolean =
+            downloadEngine.writeStreamChunk(sessionId ?: "", base64Chunk ?: "")
+
+        @JavascriptInterface
+        fun finishStreamDownload(sessionId: String?): Boolean =
+            downloadEngine.finishStreamDownload(sessionId ?: "")
+
+        @JavascriptInterface
+        fun abortStreamDownload(sessionId: String?, reason: String?) =
+            downloadEngine.abortStreamDownload(sessionId ?: "", reason)
+
+        /** Backwards-compatible small-blob path; now goes through the stream engine. */
         @JavascriptInterface
         fun saveBase64File(b64: String?, mime: String?) {
             saveBase64File(b64, mime, "download_${System.currentTimeMillis()}")
@@ -1511,102 +1505,38 @@ class MainActivity : AppCompatActivity() {
                 postToUi { toast("Download blocked") }
                 return
             }
-            val payload = b64 ?: ""
-            val compactLength = payload.count { !it.isWhitespace() }
-            val estimatedBytes = (compactLength / 4L) * 3L
-            if (estimatedBytes > MAX_DOWNLOAD_BYTES) {
-                postToUi { toast("File too large (50 MB limit)") }
+            val sessionJson = downloadEngine.beginStreamDownload(tabId, suggestedName, mime, 0)
+            val session = try { JSONObject(sessionJson) } catch (_: Throwable) { null }
+            if (session == null || !session.optBoolean("ok")) {
+                postToUi { toast("Download failed: " + (session?.optNonNullString("error") ?: "could not start")) }
                 return
             }
-            val type = mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-            val name = sanitizeFilename(suggestedName ?: "download_${System.currentTimeMillis()}", type)
+            val id = session.optNonNullString("sessionId") ?: return
             ioExecutor.execute {
                 try {
-                    val bytes = Base64.decode(payload, Base64.DEFAULT)
-                    if (bytes.size.toLong() > MAX_DOWNLOAD_BYTES) {
-                        postToUi { toast("File too large (50 MB limit)") }
-                        return@execute
-                    }
-                    scheduleWrite(bytes, name, type)
-                } catch (_: Throwable) {
-                    postToUi { toast("Download failed") }
+                    val ok = downloadEngine.writeStreamChunk(id, b64 ?: "")
+                    if (ok) downloadEngine.finishStreamDownload(id)
+                    else downloadEngine.abortStreamDownload(id, "Chunk write failed")
+                } catch (t: Throwable) {
+                    downloadEngine.abortStreamDownload(id, t.message ?: "unknown error")
                 }
             }
         }
 
         @JavascriptInterface
-        fun onDownloadError(message: String?) {
-            Log.w(TAG, "Blob download failed: $message")
-            postToUi { toast("Download failed") }
-        }
+        fun registerNextFilename(url: String?, name: String?) =
+            downloadEngine.registerNextFilename(url ?: "", name)
+
+        @JavascriptInterface
+        fun markBlobHandled(url: String?) = downloadEngine.markBlobHandled(url ?: "")
+
+        @JavascriptInterface
+        fun onDownloadError(reason: String?) = downloadEngine.onDownloadError(reason)
     }
 
-    /** Strip path separators, `..` and control characters; add the extension for [mime] when missing. */
-    private fun sanitizeFilename(input: String?, mime: String): String {
-        var name = (input ?: "").trim().replace('\\', '/').substringAfterLast('/')
-        name = name.replace("..", "")
-        name = name.filter { c ->
-            val code = c.code
-            code >= 0x20 && code != 0x7F && c !in "/\\:*?\"<>|"
-        }.trim('.', ' ')
-        if (name.isEmpty()) name = "download"
-        if (!name.contains('.')) {
-            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-            if (!ext.isNullOrBlank()) name = "$name.$ext"
-        }
-        return name
-    }
-
-    /** Request legacy storage permission on the UI thread, then write on the IO executor. */
-    private fun scheduleWrite(bytes: ByteArray, name: String, mime: String) {
-        runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
-                ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
-                try { ioExecutor.execute { writeAndToast(bytes, name, mime) } } catch (_: Throwable) {}
-            } else {
-                pendingAfterPermission = {
-                    try { ioExecutor.execute { writeAndToast(bytes, name, mime) } } catch (_: Throwable) {}
-                }
-                requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), PERMISSION_WRITE_STORAGE)
-            }
-        }
-    }
-
-    private fun postToUi(action: () -> Unit) {
-        runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            action()
-        }
-    }
-
-    private fun writeAndToast(bytes: ByteArray, name: String, mime: String) {
-        val saved = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                insertIntoMediaStore(bytes, name, mime) != null
-            } else {
-                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val file = File(dir, name)
-                FileOutputStream(file).use { it.write(bytes) }
-                true
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Download write failed", t)
-            false
-        }
-        postToUi {
-            if (saved) toast("Saved: $name") else toast("Download failed")
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun insertIntoMediaStore(bytes: ByteArray, name: String, mime: String): Uri? {
-        val values = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, mime); put(MediaStore.Downloads.IS_PENDING, 1) }
-        val uri = contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return null
-        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-        values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
-        contentResolver.update(uri, values, null, null)
-        return uri
+    private fun showDownloads() {
+        if (isFinishing || isDestroyed) return
+        DownloadsDialog(this, downloadEngine).show()
     }
 
     private fun withLegacyStoragePermission(action: () -> Unit) {
@@ -1635,9 +1565,98 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun onFilesPicked(uris: List<Uri>) {
-        fileCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    /**
+     * Build and launch the picker for this request.
+     *
+     * The filter is intentionally conservative: a MIME list is only passed when
+     * every entry is a broad media family; anything else (documents, archives,
+     * text, code, unknown extensions) opens the unfiltered picker so no file is
+     * ever grayed out.
+     */
+    private fun launchFilePicker(p: WebChromeClient.FileChooserParams): Boolean {
+        val wantsMultiple = p.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        if (p.mode == WebChromeClient.FileChooserParams.MODE_SAVE) {
+            toast("Saving from the page is not supported")
+            finishFilePick(null)
+            return false
+        }
+        val rawTypes = p.acceptTypes ?: emptyArray()
+        val resolved = CoreBridge.resolveAcceptTypes(rawTypes)
+        val safeMedia = CoreBridge.isSafePickerFilter(resolved)
+        // Fallback chain: intent first, then ACTION_GET_CONTENT, then anything.
+        val candidates = mutableListOf<Intent>()
+        candidates.add(buildPickerIntent(p, resolved, safeMedia, wantsMultiple, documents = true))
+        if (safeMedia) candidates.add(buildPickerIntent(p, listOf("*/*"), false, wantsMultiple, documents = true))
+        candidates.add(buildPickerIntent(p, listOf("*/*"), false, wantsMultiple, documents = false))
+        candidates.add(buildPickerIntent(p, listOf("*/*"), false, wantsMultiple, documents = true))
+        for (intent in candidates) {
+            try {
+                pickFileLauncher.launch(intent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+                continue
+            } catch (t: Throwable) {
+                Log.w(TAG, "picker launch failed", t)
+                continue
+            }
+        }
+        finishFilePick(null)
+        toast("No file picker available")
+        return false
+    }
+
+    private fun buildPickerIntent(
+        p: WebChromeClient.FileChooserParams,
+        mimeTypes: List<String>,
+        safeMedia: Boolean,
+        multiple: Boolean,
+        documents: Boolean
+    ): Intent {
+        val action = if (documents) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_GET_CONTENT
+        val mediaOnly = safeMedia && mimeTypes.all { it == "image/*" || it == "video/*" || it == "audio/*" }
+        val base = if (mediaOnly) mimeTypes.first() else "*/*"
+        return Intent(action).apply {
+            type = base
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (mediaOnly && mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+            if (multiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            // Capture (camera/mic) is offered by the page; without a handler the
+            // chooser still opens for files instead of crashing.
+            if (p.isCaptureEnabled) putExtra("android.provider.extra.INITIAL_URI", Uri.EMPTY)
+        }
+    }
+
+    private fun onPickerResult(resultCode: Int, data: Intent?) {
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            finishFilePick(null)
+            return
+        }
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        } else {
+            data.data?.let { uris.add(it) }
+        }
+        val readable = uris.filter { uri ->
+            try {
+                contentResolver.openInputStream(uri)?.use { true } ?: false
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        // Only hand real, readable URIs to the page; a dead URI breaks the input.
+        finishFilePick(if (readable.isEmpty()) null else readable.toTypedArray())
+    }
+
+    /** Answer the pending file input exactly once. */
+    private fun finishFilePick(uris: Array<Uri>?) {
+        val cb = fileCallback ?: return
         fileCallback = null
+        try { cb.onReceiveValue(uris) } catch (t: Throwable) { Log.w(TAG, "file callback failed", t) }
     }
 
     private fun setUpBackHandling() {
@@ -1660,11 +1679,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isResumed = false
+        finishFilePick(null)
         cancelRetry()
         pendingAudioRequest?.let { try { it.deny() } catch (_: Throwable) {} }
         pendingAudioRequest = null
         pendingAfterPermission = null
-        unregisterDownloadReceiver()
+        try { downloadEngine.shutdown() } catch (_: Throwable) {}
         webViews.values.forEach { try { it.destroy() } catch (_: Throwable) {} }
         webViews.clear()
         errorOverlays.clear()

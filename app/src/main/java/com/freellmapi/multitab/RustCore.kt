@@ -95,4 +95,16 @@ object RustCore {
 
     /** Returns `{"mime":str,"isBase64":bool}`. */
     @JvmStatic external fun parseDataUrlMeta(url: String): String
+
+    /** MIME list for the file picker; the any-file wildcard whenever a file could be hidden. */
+    @JvmStatic external fun resolveAcceptTypes(rawTypesJson: String): String
+
+    /** True only when a resolved list is pure media (safe to filter the picker). */
+    @JvmStatic external fun isSafePickerFilter(resolvedJson: String): Boolean
+
+    /** Safe Downloads display name, with the MIME extension appended when missing. */
+    @JvmStatic external fun sanitizeFilename(name: String?, mime: String?, fallback: String): String
+
+    /** Filename from a `Content-Disposition` header, or "" when it has none. */
+    @JvmStatic external fun parseContentDispositionFilename(header: String?): String
 }

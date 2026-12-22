@@ -412,3 +412,124 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_parseDataUrlMeta(
         Ok(json!({"mime": mime, "isBase64": is_base64}).to_string())
     })
 }
+
+/// MIME types the file picker may use: `["*/*"]` whenever the input cannot be
+/// fully understood, so a file is never grayed out.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_resolveAcceptTypes(
+    mut env: JNIEnv,
+    _class: JClass,
+    raw_json: JString,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let raw = get_string(env, &raw_json)?;
+        let parsed: Value =
+            serde_json::from_str(&raw).map_err(|e| format!("JSONException: {e}"))?;
+        let mut inputs: Vec<String> = Vec::new();
+        match parsed {
+            Value::Array(items) => {
+                for item in items {
+                    match item {
+                        Value::String(s) => inputs.push(s),
+                        Value::Null => inputs.push(String::new()),
+                        other => inputs.push(other.to_string()),
+                    }
+                }
+            }
+            Value::String(s) => inputs.push(s),
+            Value::Null => {}
+            _ => return Err("JSONException: expected a string array".to_string()),
+        }
+        Ok(
+            serde_json::to_string(&core::transfer::resolve_accept_types(&inputs))
+                .unwrap_or_else(|_| "[\"*/*\"]".to_string()),
+        )
+    })
+}
+
+/// Whether a resolved accept list may be handed to `ACTION_OPEN_DOCUMENT`.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_isSafePickerFilter(
+    mut env: JNIEnv,
+    _class: JClass,
+    resolved_json: JString,
+) -> jboolean {
+    let body =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<bool, String> {
+            let raw = get_string(&mut env, &resolved_json)?;
+            let parsed: Value =
+                serde_json::from_str(&raw).map_err(|e| format!("JSONException: {e}"))?;
+            let mut list: Vec<String> = Vec::new();
+            if let Value::Array(items) = parsed {
+                for item in items {
+                    if let Value::String(s) = item {
+                        list.push(s);
+                    }
+                }
+            }
+            Ok(core::transfer::is_safe_picker_filter(&list))
+        }));
+    match body {
+        Ok(Ok(v)) => {
+            if v {
+                JNI_TRUE
+            } else {
+                JNI_FALSE
+            }
+        }
+        Ok(Err(e)) => {
+            let _ = env.throw_new("java/lang/RuntimeException", e);
+            JNI_FALSE
+        }
+        Err(_) => JNI_FALSE,
+    }
+}
+
+/// Make a display name safe to write to Downloads.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_sanitizeFilename(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    mime: JString,
+    fallback: JString,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let raw_name = if name.is_null() {
+            String::new()
+        } else {
+            get_string(env, &name)?
+        };
+        let raw_mime = if mime.is_null() {
+            None
+        } else {
+            Some(get_string(env, &mime)?).filter(|m| !m.is_empty())
+        };
+        let raw_fallback = if fallback.is_null() {
+            "download".to_string()
+        } else {
+            get_string(env, &fallback)?
+        };
+        Ok(core::transfer::sanitize_filename(
+            &raw_name,
+            raw_mime.as_deref(),
+            &raw_fallback,
+        ))
+    })
+}
+
+/// Filename from a `Content-Disposition` header, or null when it has none.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_parseContentDispositionFilename(
+    mut env: JNIEnv,
+    _class: JClass,
+    header: JString,
+) -> jstring {
+    string_result(&mut env, |env| {
+        if header.is_null() {
+            return Ok(String::new());
+        }
+        let raw = get_string(env, &header)?;
+        Ok(core::transfer::parse_content_disposition_filename(&raw).unwrap_or_default())
+    })
+}
