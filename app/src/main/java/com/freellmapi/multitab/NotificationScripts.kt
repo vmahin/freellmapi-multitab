@@ -55,9 +55,13 @@ object NotificationScripts {
   var requestSeq = 0;
   window.__freellmNotifyResolvePermission = function(requestId, state) {
     var entry = pendingRequests[requestId];
-    if (!entry) return;
+    if (!entry) {
+      try { console.warn('[FreeLLMNotify] resolvePermission: unknown requestId', requestId, 'state', state); } catch (e) {}
+      return;
+    }
     delete pendingRequests[requestId];
     var result = (state === 'granted' || state === 'denied') ? state : 'default';
+    try { console.info('[FreeLLMNotify] requestPermission resolved', requestId, result); } catch (e) {}
     try { if (typeof entry.callback === 'function') entry.callback(result); } catch (e) {}
     try { entry.resolve(result); } catch (e) {}
   };
@@ -194,7 +198,14 @@ object NotificationScripts {
   NotificationCtor.maxActions = 2;
 
   NotificationCtor.requestPermission = function(callback) {
+    var current = syncPermission();
+    if (current === 'granted') {
+      try { console.info('[FreeLLMNotify] requestPermission fast-path: already granted'); } catch (e) {}
+      try { if (typeof callback === 'function') callback('granted'); } catch (e) {}
+      return Promise.resolve('granted');
+    }
     var requestId = 'r' + (++requestSeq) + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    try { console.info('[FreeLLMNotify] requestPermission start', requestId, 'current', current); } catch (e) {}
     return new Promise(function(resolve, reject) {
       pendingRequests[requestId] = {
         resolve: resolve,
@@ -205,6 +216,7 @@ object NotificationScripts {
       var b = bridge();
       if (!b || typeof b.requestPermission !== 'function') {
         delete pendingRequests[requestId];
+        try { console.warn('[FreeLLMNotify] requestPermission: bridge unavailable, resolving default'); } catch (e) {}
         resolve('default');
         try { if (typeof callback === 'function') callback('default'); } catch (e) {}
         return;
@@ -213,6 +225,7 @@ object NotificationScripts {
         b.requestPermission(TOKEN, requestId);
       } catch (e) {
         delete pendingRequests[requestId];
+        try { console.warn('[FreeLLMNotify] requestPermission: bridge threw', e && e.message ? e.message : e); } catch (err) {}
         resolve('default');
         try { if (typeof callback === 'function') callback('default'); } catch (err) {}
       }
@@ -366,12 +379,118 @@ object NotificationScripts {
     }
   } catch (e) {}
 
+  // --- local/private origin detection (for bounded serviceWorker.ready) ---
+  function isLocalOrPrivateOrigin() {
+    try {
+      var host = String(location.hostname || '').toLowerCase();
+      if (!host) return false;
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return true;
+      if (/^10\./.test(host)) return true;
+      if (/^192\.168\./.test(host)) return true;
+      var m = /^172\.(\d+)\./.exec(host);
+      if (m) {
+        var second = parseInt(m[1], 10);
+        return second >= 16 && second <= 31;
+      }
+      return false;
+    } catch (e) { return false; }
+  }
+
+  // --- Service Worker tracing + bounded ready on local/private origins ---
+  try {
+    var swContainer = (typeof navigator !== 'undefined') ? navigator.serviceWorker : null;
+    if (swContainer) {
+      if (typeof swContainer.register === 'function') {
+        var realRegister = swContainer.register.bind(swContainer);
+        swContainer.register = function(scriptURL, options) {
+          try { console.info('[FreeLLMNotify] serviceWorker.register', String(scriptURL)); } catch (e) {}
+          var p;
+          try {
+            p = realRegister(scriptURL, options);
+          } catch (e) {
+            try { console.warn('[FreeLLMNotify] serviceWorker.register threw', e && e.message ? e.message : e); } catch (err) {}
+            throw e;
+          }
+          if (p && typeof p.then === 'function') {
+            p.then(function(reg) {
+              try { console.info('[FreeLLMNotify] serviceWorker.register resolved', String(scriptURL), reg && reg.scope ? reg.scope : ''); } catch (e) {}
+              return reg;
+            }, function(err) {
+              try { console.warn('[FreeLLMNotify] serviceWorker.register rejected', String(scriptURL), err && (err.name || err.message) ? ((err.name || '') + ': ' + (err.message || '')) : err); } catch (e) {}
+              throw err;
+            });
+          }
+          return p;
+        };
+      }
+      // Only local/private origins get the 8s bound; valid deployments on
+      // properly trusted HTTPS origins keep the native promise untouched.
+      if (isLocalOrPrivateOrigin()) {
+        try {
+          var swProto = (typeof ServiceWorkerContainer !== 'undefined' && ServiceWorkerContainer.prototype)
+            ? ServiceWorkerContainer.prototype
+            : Object.getPrototypeOf(swContainer);
+          var readyDesc = swProto ? Object.getOwnPropertyDescriptor(swProto, 'ready') : null;
+          if (readyDesc && typeof readyDesc.get === 'function') {
+            Object.defineProperty(swContainer, 'ready', {
+              configurable: true,
+              enumerable: true,
+              get: function() {
+                var realReady;
+                try {
+                  realReady = readyDesc.get.call(this);
+                } catch (e) {
+                  try { console.warn('[FreeLLMNotify] serviceWorker.ready getter threw', e && e.message ? e.message : e); } catch (err) {}
+                  return Promise.reject(new DOMException('Service Worker unavailable or TLS cert untrusted on this origin.', 'SecurityError'));
+                }
+                return new Promise(function(resolve, reject) {
+                  var settled = false;
+                  var timer = setTimeout(function() {
+                    if (settled) return;
+                    settled = true;
+                    try { console.warn('[FreeLLMNotify] serviceWorker.ready timed out after 8000ms'); } catch (e) {}
+                    reject(new DOMException('Service Worker unavailable or TLS cert untrusted on this origin.', 'SecurityError'));
+                  }, 8000);
+                  try {
+                    realReady.then(function(reg) {
+                      if (settled) return;
+                      settled = true;
+                      clearTimeout(timer);
+                      try { console.info('[FreeLLMNotify] serviceWorker.ready resolved', reg && reg.scope ? reg.scope : ''); } catch (e) {}
+                      resolve(reg);
+                    }, function(err) {
+                      if (settled) return;
+                      settled = true;
+                      clearTimeout(timer);
+                      try { console.warn('[FreeLLMNotify] serviceWorker.ready rejected', err && (err.name || err.message) ? ((err.name || '') + ': ' + (err.message || '')) : err); } catch (e) {}
+                      reject(err);
+                    });
+                  } catch (e) {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    reject(e);
+                  }
+                });
+              }
+            });
+          } else {
+            try { console.info('[FreeLLMNotify] serviceWorker.ready descriptor unavailable; leaving native getter'); } catch (e) {}
+          }
+        } catch (e) {
+          try { console.warn('[FreeLLMNotify] serviceWorker.ready wrap failed', e && e.message ? e.message : e); } catch (err) {}
+        }
+      }
+    }
+  } catch (e) {}
+
   // --- PushManager honesty guard ---
   try {
     if (typeof PushManager !== 'undefined' && PushManager.prototype) {
       PushManager.prototype.subscribe = function() {
+        try { console.info('[FreeLLMNotify] pushManager.subscribe rejected (unsupported)'); } catch (e) {}
         return Promise.reject(new DOMException(
-          'Background FCM Web Push is not supported in Android WebView; use in-page Notifications instead.',
+          'Background Web Push (PushManager) is not supported in Android WebView.',
           'NotSupportedError'
         ));
       };
@@ -381,6 +500,23 @@ object NotificationScripts {
         return Promise.resolve(s === 'granted' ? 'granted' : (s === 'denied' ? 'denied' : 'prompt'));
       };
     }
+  } catch (e) {}
+
+  // --- observe (never swallow) notification/SW/Push rejections ---
+  try {
+    window.addEventListener('unhandledrejection', function(ev) {
+      try {
+        var r = ev ? ev.reason : null;
+        var text = '';
+        if (r) {
+          text = String((r.name || '') + ' ' + (r.message || '') + ' ' + (r.code || '') + ' ' + String(r));
+        }
+        if (/notification|serviceworker|pushmanager|push manager/i.test(text)) {
+          console.warn('[FreeLLMNotify] unhandledrejection:', text);
+        }
+      } catch (e) {}
+      // Never call preventDefault: page error handlers keep working.
+    });
   } catch (e) {}
 })();
 """.trimIndent()

@@ -50,40 +50,55 @@ class AndroidNotify(
 
     @JavascriptInterface
     fun getPermissionState(candidate: String?): String {
-        if (!authorized(candidate)) return NotificationPermissionStore.STATE_DEFAULT
-        val origin = currentOrigin() ?: return NotificationPermissionStore.STATE_DEFAULT
-        val state = store.getState(origin)
-        if (state == NotificationPermissionStore.STATE_DENIED) return NotificationPermissionStore.STATE_DENIED
-        if (state == NotificationPermissionStore.STATE_GRANTED &&
-            WebNotificationHelper.osNotificationsEnabled(appContext)
-        ) {
-            return NotificationPermissionStore.STATE_GRANTED
+        if (!authorized(candidate)) {
+            Log.i("FreeLLMNotify", "getPermissionState unauthorized token")
+            return NotificationPermissionStore.STATE_DEFAULT
         }
-        // Granted for the origin but the OS toggle is off: report "default" so the
-        // site can trigger the flow again (which routes to Android Settings).
-        return NotificationPermissionStore.STATE_DEFAULT
+        val origin = currentOrigin()
+        if (origin == null) {
+            Log.i("FreeLLMNotify", "getPermissionState no origin")
+            return NotificationPermissionStore.STATE_DEFAULT
+        }
+        val state = store.getState(origin)
+        val result = when {
+            state == NotificationPermissionStore.STATE_DENIED -> NotificationPermissionStore.STATE_DENIED
+            state == NotificationPermissionStore.STATE_GRANTED &&
+                WebNotificationHelper.osNotificationsEnabled(appContext) -> NotificationPermissionStore.STATE_GRANTED
+            // Granted for the origin but the OS toggle is off: report "default" so the
+            // site can trigger the flow again (which routes to Android Settings).
+            else -> NotificationPermissionStore.STATE_DEFAULT
+        }
+        Log.i("FreeLLMNotify", "getPermissionState origin=$origin stored=$state -> $result")
+        return result
     }
 
     @JavascriptInterface
     fun requestPermission(candidate: String?, requestId: String?) {
-        if (!authorized(candidate)) return
+        if (!authorized(candidate)) {
+            Log.w("FreeLLMNotify", "requestPermission unauthorized token")
+            return
+        }
         val rid = requestId?.takeIf { it.isNotEmpty() } ?: return
         val origin = currentOrigin()
         if (origin == null) {
+            Log.i("FreeLLMNotify", "requestPermission $rid no origin -> default")
             host.resolveWebNotificationPermission(tabId, rid, NotificationPermissionStore.STATE_DEFAULT)
             return
         }
         val state = store.getState(origin)
         if (state == NotificationPermissionStore.STATE_DENIED) {
+            Log.i("FreeLLMNotify", "requestPermission $rid origin=$origin denied -> denied")
             host.resolveWebNotificationPermission(tabId, rid, NotificationPermissionStore.STATE_DENIED)
             return
         }
         if (state == NotificationPermissionStore.STATE_GRANTED &&
             WebNotificationHelper.osNotificationsEnabled(appContext)
         ) {
+            Log.i("FreeLLMNotify", "requestPermission $rid origin=$origin already granted -> granted")
             host.resolveWebNotificationPermission(tabId, rid, NotificationPermissionStore.STATE_GRANTED)
             return
         }
+        Log.i("FreeLLMNotify", "requestPermission $rid origin=$origin stored=$state -> prompting host")
         host.requestWebNotificationPermission(tabId, origin, rid)
     }
 

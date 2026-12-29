@@ -1218,7 +1218,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun resolveWebNotificationPermission(tabId: String, requestId: String, state: String) {
-            postToUi { resolveJsPermission(tabId, requestId, state) }
+            postToUi {
+                if (isFinishing || isDestroyed) {
+                    Log.w("FreeLLMNotify", "resolve dropped (activity finishing) tab=$tabId rid=$requestId state=$state")
+                } else {
+                    resolveJsPermission(tabId, requestId, state)
+                }
+            }
         }
     }
 
@@ -1238,15 +1244,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveJsPermission(tabId: String, requestId: String, state: String) {
-        val wv = webViews[tabId] ?: return
+        val wv = webViews[tabId]
+        if (wv == null) {
+            Log.w("FreeLLMNotify", "resolveJsPermission: no WebView tab=$tabId rid=$requestId state=$state")
+            return
+        }
+        Log.i("FreeLLMNotify", "resolveJsPermission tab=$tabId rid=$requestId state=$state")
         val js = "window.__freellmNotifyResolvePermission && window.__freellmNotifyResolvePermission(${JSONObject.quote(requestId)}, ${JSONObject.quote(state)});"
         try {
             wv.evaluateJavascript(js, null)
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            Log.w("FreeLLMNotify", "resolveJsPermission evaluateJavascript failed rid=$requestId", t)
+        }
     }
 
     private fun requestWebNotificationPermissionUi(tabId: String, origin: String, requestId: String) {
         if (isFinishing || isDestroyed) {
+            Log.w("FreeLLMNotify", "permission UI skipped (finishing) tab=$tabId rid=$requestId")
             resolveJsPermission(tabId, requestId, NotificationPermissionStore.STATE_DEFAULT)
             return
         }
@@ -1255,10 +1269,17 @@ class MainActivity : AppCompatActivity() {
             pending.add(tabId to requestId)
         }
         // One dialog per origin: coalesce duplicate requests.
-        if (activePermissionPrompt == origin) return
-        if (activePermissionPrompt != null) return
+        if (activePermissionPrompt == origin) {
+            Log.i("FreeLLMNotify", "permission dialog already active for origin=$origin; queued rid=$requestId")
+            return
+        }
+        if (activePermissionPrompt != null) {
+            Log.i("FreeLLMNotify", "permission dialog active for ${activePermissionPrompt}; queued origin=$origin rid=$requestId")
+            return
+        }
 
         activePermissionPrompt = origin
+        Log.i("FreeLLMNotify", "showing permission dialog origin=$origin tab=$tabId rid=$requestId")
         showNotificationPermissionDialog(tabId, origin)
     }
 
@@ -1292,6 +1313,7 @@ class MainActivity : AppCompatActivity() {
         fun finish(state: String, persist: String?) {
             if (resolved) return
             resolved = true
+            Log.i("FreeLLMNotify", "permission dialog finished origin=$origin state=$state persist=$persist")
             if (persist != null) notificationStore.setState(origin, persist)
             activePermissionPrompt = null
             val pending = pendingNotifyRequests.remove(origin) ?: emptyList()
@@ -1305,11 +1327,13 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 resolved = true
                 activePermissionPrompt = null
+                Log.i("FreeLLMNotify", "permission dialog Allow origin=$origin pending=${pendingNotifyRequests[origin]?.size ?: 0}")
                 try { dialog.dismiss() } catch (_: Throwable) {}
                 val pending = pendingNotifyRequests.remove(origin) ?: emptyList()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) {
+                    Log.i("FreeLLMNotify", "requesting OS POST_NOTIFICATIONS for origin=$origin")
                     pendingOsPermissionOrigin = origin
                     pendingOsPermissionRequestIds = pending.map { it.second }
                     pendingOsPermissionTabId = pending.firstOrNull()?.first ?: tabId
@@ -1340,6 +1364,7 @@ class MainActivity : AppCompatActivity() {
         pendingOsPermissionRequestIds = emptyList()
         pendingOsPermissionTabId = null
         if (origin == null) return
+        Log.i("FreeLLMNotify", "OS notification permission result granted=$granted origin=$origin ids=$requestIds")
         if (granted) {
             notificationStore.setState(origin, NotificationPermissionStore.STATE_GRANTED)
             requestIds.forEach { rid -> if (tabId != null) resolveJsPermission(tabId, rid, NotificationPermissionStore.STATE_GRANTED) }
