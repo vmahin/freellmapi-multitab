@@ -6,8 +6,12 @@
     <!-- Microphone access is only granted to trusted local tabs after an in-app prompt. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Download progress notifications (API 33+ asks at the first download). -->
+    <!-- Download progress notifications and website notifications (API 33+ asks on first use). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Opt-in background keep-alive foreground service (OFF by default). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- Only needed on API <= 28, where MediaStore inserts into Downloads are not
          allowed for an app's own downloads. Scoped with maxSdkVersion so API 29+
@@ -41,6 +45,21 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Opt-in foreground keep-alive (specialUse avoids the 6h dataSync timeout). -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps user-enabled local AI/CLI WebView sessions alive for live notifications" />
+        </service>
+
+        <!-- Non-exported receiver for notification swipe-away (delete intent). -->
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
 
     </application>
 

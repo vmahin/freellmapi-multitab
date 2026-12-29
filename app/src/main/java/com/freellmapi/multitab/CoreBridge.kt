@@ -174,4 +174,61 @@ object CoreBridge {
         }
         return TransferRules.parseContentDispositionFilename(header)
     }
+
+    // --- Website notification policy ---
+
+    fun normalizeOrigin(url: String): String? {
+        if (RustCore.available) {
+            try {
+                return RustCore.normalizeOrigin(url).ifEmpty { null }
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return NotificationRules.normalizeOrigin(url)
+    }
+
+    fun sanitizeNotificationText(text: String, maxChars: Int): String {
+        if (RustCore.available) {
+            try {
+                return RustCore.sanitizeNotificationText(text, maxChars)
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return NotificationRules.sanitizeNotificationText(text, maxChars)
+    }
+
+    fun notificationIdFor(origin: String, tag: String?, fallbackSeq: Int): Int {
+        if (RustCore.available) {
+            try {
+                return RustCore.notificationIdFor(origin, tag, fallbackSeq)
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return NotificationRules.notificationIdFor(origin, tag, fallbackSeq.toLong())
+    }
+
+    /**
+     * Returns parsed JSON `{"ok":true,"notifId":..,"origin":..,"title":..,"body":..,"tag":..}`
+     * or `{"ok":false,"error":..}`.
+     */
+    fun prepareNotificationPayload(
+        origin: String,
+        permissionState: String,
+        title: String,
+        body: String,
+        tag: String?,
+        fallbackSeq: Int
+    ): JSONObject {
+        if (RustCore.available) {
+            try {
+                return JSONObject(RustCore.prepareNotificationPayload(origin, permissionState, title, body, tag, fallbackSeq))
+            } catch (_: Throwable) {
+                // Fall back to Kotlin.
+            }
+        }
+        return JSONObject(NotificationRules.prepareNotificationPayload(origin, permissionState, title, body, tag, fallbackSeq.toLong()))
+    }
 }

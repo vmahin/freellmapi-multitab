@@ -107,4 +107,25 @@ object RustCore {
 
     /** Filename from a `Content-Disposition` header, or "" when it has none. */
     @JvmStatic external fun parseContentDispositionFilename(header: String?): String
+
+    // --- Website notification policy (notify.rs) ---
+
+    /** Normalize an `http(s)` URL to its origin, or "" when invalid. */
+    @JvmStatic external fun normalizeOrigin(url: String): String
+
+    /** Sanitize notification text and truncate to `maxChars` code points. */
+    @JvmStatic external fun sanitizeNotificationText(text: String, maxChars: Int): String
+
+    /** Deterministic notification ID from origin + optional tag / fallback sequence. */
+    @JvmStatic external fun notificationIdFor(origin: String, tag: String?, fallbackSeq: Int): Int
+
+    /** Returns `{"ok":true,"notifId":..,"origin":..,"title":..,"body":..,"tag":..}` or `{"ok":false,"error":..}`. */
+    @JvmStatic external fun prepareNotificationPayload(
+        origin: String,
+        permissionState: String,
+        title: String,
+        body: String,
+        tag: String?,
+        fallbackSeq: Int
+    ): String
 }

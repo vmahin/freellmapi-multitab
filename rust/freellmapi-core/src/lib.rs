@@ -5,6 +5,8 @@
 //! - `TabManager.kt` — default tabs and the `tabs_list` JSON format
 //! - `MainActivity.kt` — `normalizeUrl`, add / edit / delete / move tab rules,
 //!   initial tab selection, and `data:` URL decoding
+//! - `notify.rs` — website notification origin normalization, text sanitization,
+//!   deterministic notification IDs, and payload validation
 //!
 //! Android UI, WebView, intents and storage stay in Kotlin (they have no Rust
 //! equivalent); this crate is reached from Kotlin through JNI
@@ -26,6 +28,7 @@ pub const DEFAULT_CLOUDCLI_URL: &str = "http://172.28.2.2:3002";
 pub const DEFAULT_CLOUDCLI_EMOJI: &str = "☁️";
 
 pub mod health;
+pub mod notify;
 pub mod transfer;
 
 /// Kotlin `String.trim()`: Java's `Character.isWhitespace(c) || isSpaceChar(c)`.

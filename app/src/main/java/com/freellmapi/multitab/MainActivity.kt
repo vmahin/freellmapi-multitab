@@ -55,6 +55,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ProgressBar
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -94,6 +95,8 @@ class MainActivity : AppCompatActivity() {
         const val RETRY_PROBE_TIMEOUT_MS = 3000
         const val PAYLOAD_HEALTH = "health"
         val RETRY_DELAYS_MS = longArrayOf(2000L, 4000L, 8000L, 15000L)
+        const val JS_BRIDGE_NOTIFY = "AndroidNotify"
+        const val PERMISSION_WEB_NOTIFY_OS = 2004
     }
 
     private fun isAnimationsEnabled(): Boolean {
@@ -122,8 +125,20 @@ class MainActivity : AppCompatActivity() {
     private val errorOverlays = mutableMapOf<String, View>()
     private val errorDetails = mutableMapOf<String, String>()
     private val tabUrls = ConcurrentHashMap<String, String>()
+    private val tabOrigins = ConcurrentHashMap<String, String>()
+    private val tabTokens = ConcurrentHashMap<String, String>()
     private val healthStates = mutableMapOf<String, Health.Result>()
     private var currentTabId: String = ""
+
+    // Website notifications
+    private lateinit var notificationStore: NotificationPermissionStore
+    private val pendingNotifyRequests = mutableMapOf<String, MutableList<Pair<String, String>>>()
+    private var activePermissionPrompt: String? = null
+    private var pendingOsPermissionOrigin: String? = null
+    private var pendingOsPermissionRequestIds: List<String> = emptyList()
+    private var pendingOsPermissionTabId: String? = null
+    private var pendingKeepAliveEnable = false
+    private var pendingNotifSettingsRefresh: (() -> Unit)? = null
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingAfterPermission: (() -> Unit)? = null
@@ -194,9 +209,63 @@ class MainActivity : AppCompatActivity() {
         setUpVersionFooter()
         findViewById<ImageButton>(R.id.btn_drawer_refresh)?.setOnClickListener { runHealthChecks() }
 
+        notificationStore = NotificationPermissionStore(applicationContext)
+        WebNotificationHelper.ensureChannels(applicationContext)
+        WebNotificationHelper.eventSink = { tabId, clientId, event ->
+            postToUi { dispatchNotifyEvent(tabId, clientId, event) }
+        }
+
         val lastTabId = savedInstanceState?.getString(KEY_CURRENT_TAB_ID) ?: tabManager.getLastActiveTabId()
         val initialTabId = if (tabs.any { it.id == lastTabId }) lastTabId!! else tabs.first().id
         showTab(initialTabId)
+        handleNotificationIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    /** Switch to the tab a tapped notification belongs to and fire its click event. */
+    private fun handleNotificationIntent(intent: Intent?) {
+        val tabId = intent?.getStringExtra(WebNotificationHelper.EXTRA_OPEN_TAB_ID)
+        val clientId = intent?.getStringExtra(WebNotificationHelper.EXTRA_NOTIF_CLIENT_ID)
+        val origin = intent?.getStringExtra(WebNotificationHelper.EXTRA_NOTIF_ORIGIN)
+        if (tabId.isNullOrEmpty() && clientId.isNullOrEmpty()) return
+        // Consume so a configuration change does not re-fire the click.
+        try {
+            intent.removeExtra(WebNotificationHelper.EXTRA_OPEN_TAB_ID)
+            intent.removeExtra(WebNotificationHelper.EXTRA_NOTIF_CLIENT_ID)
+            intent.removeExtra(WebNotificationHelper.EXTRA_NOTIF_ORIGIN)
+        } catch (_: Throwable) {}
+
+        if (!tabId.isNullOrEmpty() && tabs.any { it.id == tabId }) {
+            showTab(tabId)
+        }
+        if (drawerLayout.isDrawerOpen(drawerPanel)) drawerLayout.closeDrawers()
+        if (!clientId.isNullOrEmpty()) {
+            if (clientId == "test") {
+                toast("Notification tapped")
+                return
+            }
+            WebNotificationHelper.markClicked(clientId)
+            val resolvedTabId = tabId ?: currentTabId
+            dispatchNotifyEvent(resolvedTabId, clientId, "click", origin)
+        }
+    }
+
+    /** Dispatch a notification event into a tab's page (click only if the origin still matches). */
+    private fun dispatchNotifyEvent(tabId: String, clientId: String, event: String, origin: String? = null) {
+        val wv = webViews[tabId] ?: return
+        if (event == "click" && !origin.isNullOrEmpty()) {
+            val currentOrigin = tabOrigins[tabId]
+            if (currentOrigin != origin) return
+        }
+        val js = "window.__freellmNotifyEvent && window.__freellmNotifyEvent(${JSONObject.quote(clientId)}, ${JSONObject.quote(event)});"
+        try {
+            wv.evaluateJavascript(js, null)
+        } catch (_: Throwable) {}
     }
 
     private fun setUpVersionFooter() {
@@ -215,11 +284,22 @@ class MainActivity : AppCompatActivity() {
         isResumed = true
         if (errorShown[currentTabId] == true) startRetryLoop(currentTabId, 0)
         runHealthChecks()
+        if (::notificationStore.isInitialized && notificationStore.isKeepAliveEnabled()) {
+            // Back in the foreground: the service no longer needs to hold the process.
+            KeepAliveService.stop(applicationContext)
+        }
     }
 
     override fun onPause() {
         isResumed = false
         cancelRetry()
+        if (::notificationStore.isInitialized && notificationStore.isKeepAliveEnabled()) {
+            KeepAliveService.start(applicationContext)
+            // Keep WebView JS timers, sockets and SSE streams running while backgrounded.
+            webViews.values.forEach { wv ->
+                try { wv.resumeTimers() } catch (_: Throwable) {}
+            }
+        }
         super.onPause()
     }
 
@@ -253,6 +333,9 @@ class MainActivity : AppCompatActivity() {
 
         // Downloads list
         findViewById<Button>(R.id.btn_downloads)?.setOnClickListener { showDownloads() }
+
+        // Notification settings
+        findViewById<Button>(R.id.btn_notifications)?.setOnClickListener { showNotificationSettings() }
 
         // Reset to defaults button click
         findViewById<Button>(R.id.btn_reset_defaults)?.setOnClickListener {
@@ -1117,6 +1200,341 @@ class MainActivity : AppCompatActivity() {
         wv.webChromeClient = Chromium(tabId)
         setUpDownloads(wv, tabId)
         wv.addJavascriptInterface(Saver(tabId), JS_BRIDGE)
+
+        val token = tabTokens.getOrPut(tabId) { java.util.UUID.randomUUID().toString() }
+        tabOrigins[tabId] = CoreBridge.normalizeOrigin(tabUrls[tabId] ?: "") ?: ""
+        val notifyBridge = AndroidNotify(this, tabId, token, notificationBridgeHost)
+        wv.addJavascriptInterface(notifyBridge, JS_BRIDGE_NOTIFY)
+    }
+
+    // ------------------------------------------------- Website notifications
+
+    private val notificationBridgeHost = object : NotificationBridgeHost {
+        override fun notificationOriginForTab(tabId: String): String? =
+            tabOrigins[tabId]?.takeIf { it.isNotEmpty() }
+
+        override fun requestWebNotificationPermission(tabId: String, origin: String, requestId: String) {
+            postToUi { requestWebNotificationPermissionUi(tabId, origin, requestId) }
+        }
+
+        override fun resolveWebNotificationPermission(tabId: String, requestId: String, state: String) {
+            postToUi { resolveJsPermission(tabId, requestId, state) }
+        }
+    }
+
+    private fun injectNotificationPolyfill(wv: WebView?, tabId: String, url: String?) {
+        if (wv == null || url == null) return
+        val isHttp = url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+        if (!isHttp) return
+        val token = tabTokens[tabId] ?: return
+        try {
+            wv.evaluateJavascript(NotificationScripts.injected(token), null)
+        } catch (_: Throwable) {}
+    }
+
+    /** Update the UI-thread origin for a tab and drop the old origin's cached branch. */
+    private fun updateTabOrigin(tabId: String, url: String) {
+        tabOrigins[tabId] = CoreBridge.normalizeOrigin(url) ?: ""
+    }
+
+    private fun resolveJsPermission(tabId: String, requestId: String, state: String) {
+        val wv = webViews[tabId] ?: return
+        val js = "window.__freellmNotifyResolvePermission && window.__freellmNotifyResolvePermission(${JSONObject.quote(requestId)}, ${JSONObject.quote(state)});"
+        try {
+            wv.evaluateJavascript(js, null)
+        } catch (_: Throwable) {}
+    }
+
+    private fun requestWebNotificationPermissionUi(tabId: String, origin: String, requestId: String) {
+        if (isFinishing || isDestroyed) {
+            resolveJsPermission(tabId, requestId, NotificationPermissionStore.STATE_DEFAULT)
+            return
+        }
+        val pending = pendingNotifyRequests.getOrPut(origin) { mutableListOf() }
+        if (!pending.any { it.first == tabId && it.second == requestId }) {
+            pending.add(tabId to requestId)
+        }
+        // One dialog per origin: coalesce duplicate requests.
+        if (activePermissionPrompt == origin) return
+        if (activePermissionPrompt != null) return
+
+        activePermissionPrompt = origin
+        showNotificationPermissionDialog(tabId, origin)
+    }
+
+    /** Show the next queued origin prompt, if any is waiting. */
+    private fun showNextQueuedPermissionPrompt() {
+        if (activePermissionPrompt != null || isFinishing || isDestroyed) return
+        val nextOrigin = pendingNotifyRequests.keys.firstOrNull() ?: return
+        val first = pendingNotifyRequests[nextOrigin]?.firstOrNull() ?: return
+        activePermissionPrompt = nextOrigin
+        if (!isFinishing && !isDestroyed) showNotificationPermissionDialog(first.first, nextOrigin)
+    }
+
+    private fun showNotificationPermissionDialog(tabId: String, origin: String) {
+        val dialog = GlassDialog(this, R.layout.dialog_notification_permission)
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.dialogTitle?.text = "Allow Notifications?"
+        dialog.messageText?.text = "$origin wants to send you notifications."
+        dialog.findViewById<TextView>(R.id.notif_perm_origin)?.text = origin
+        val tab = tabs.find { it.id == tabId }
+        val tabLabel = if (tab != null) {
+            listOfNotNull(tab.emoji?.takeIf { it.isNotBlank() }, tab.name).joinToString(" ")
+        } else {
+            ""
+        }
+        dialog.findViewById<TextView>(R.id.notif_perm_tab)?.apply {
+            text = tabLabel
+            visibility = if (tabLabel.isEmpty()) View.GONE else View.VISIBLE
+        }
+
+        var resolved = false
+        fun finish(state: String, persist: String?) {
+            if (resolved) return
+            resolved = true
+            if (persist != null) notificationStore.setState(origin, persist)
+            activePermissionPrompt = null
+            val pending = pendingNotifyRequests.remove(origin) ?: emptyList()
+            pending.forEach { (t, rid) -> resolveJsPermission(t, rid, state) }
+            try { dialog.dismiss() } catch (_: Throwable) {}
+            showNextQueuedPermissionPrompt()
+        }
+
+        dialog.btnConfirm?.apply {
+            text = "Allow"
+            setOnClickListener {
+                resolved = true
+                activePermissionPrompt = null
+                try { dialog.dismiss() } catch (_: Throwable) {}
+                val pending = pendingNotifyRequests.remove(origin) ?: emptyList()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingOsPermissionOrigin = origin
+                    pendingOsPermissionRequestIds = pending.map { it.second }
+                    pendingOsPermissionTabId = pending.firstOrNull()?.first ?: tabId
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_WEB_NOTIFY_OS)
+                } else {
+                    notificationStore.setState(origin, NotificationPermissionStore.STATE_GRANTED)
+                    pending.forEach { (t, rid) -> resolveJsPermission(t, rid, NotificationPermissionStore.STATE_GRANTED) }
+                    showNextQueuedPermissionPrompt()
+                }
+            }
+        }
+        dialog.btnCancel?.apply {
+            text = "Block"
+            setOnClickListener { finish(NotificationPermissionStore.STATE_DENIED, NotificationPermissionStore.STATE_DENIED) }
+        }
+        dialog.setOnCancelListener {
+            // Back / outside tap: do not permanently block.
+            finish(NotificationPermissionStore.STATE_DEFAULT, null)
+        }
+        dialog.show()
+    }
+
+    private fun onWebNotificationOsPermissionResult(granted: Boolean) {
+        val origin = pendingOsPermissionOrigin
+        val requestIds = pendingOsPermissionRequestIds
+        val tabId = pendingOsPermissionTabId
+        pendingOsPermissionOrigin = null
+        pendingOsPermissionRequestIds = emptyList()
+        pendingOsPermissionTabId = null
+        if (origin == null) return
+        if (granted) {
+            notificationStore.setState(origin, NotificationPermissionStore.STATE_GRANTED)
+            requestIds.forEach { rid -> if (tabId != null) resolveJsPermission(tabId, rid, NotificationPermissionStore.STATE_GRANTED) }
+            pendingNotifSettingsRefresh?.invoke()
+            showNextQueuedPermissionPrompt()
+            return
+        }
+        // Denied at the OS layer: resolve "default" so the site can retry after the
+        // user enables notifications in Android Settings, and offer to open them.
+        requestIds.forEach { rid -> if (tabId != null) resolveJsPermission(tabId, rid, NotificationPermissionStore.STATE_DEFAULT) }
+        showNextQueuedPermissionPrompt()
+        toast("Enable notifications in Android Settings to allow alerts")
+        if (!shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            AlertDialog.Builder(this)
+                .setTitle("Notifications are off")
+                .setMessage("This app's notifications are disabled in Android Settings. Open Settings to turn them on?")
+                .setPositiveButton("Open Settings") { _, _ -> openAppNotificationSettings() }
+                .setNegativeButton("Later", null)
+                .show()
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Throwable) {
+                toast("Open Settings > Apps > FreeLLM Multi")
+            }
+        }
+    }
+
+    private fun showNotificationSettings() {
+        if (isFinishing || isDestroyed) return
+        if (drawerLayout.isDrawerOpen(drawerPanel)) {
+            drawerLayout.closeDrawer(drawerPanel)
+            drawerLayout.postDelayed({ showNotificationSettingsInternal() }, 150)
+        } else {
+            showNotificationSettingsInternal()
+        }
+    }
+
+    private fun showNotificationSettingsInternal() {
+        if (isFinishing || isDestroyed) return
+        val dialog = GlassDialog(this, R.layout.dialog_notification_settings)
+        dialog.dialogTitle?.text = "Notifications"
+
+        val osStatus = dialog.findViewById<TextView>(R.id.notif_os_status)
+        val btnOsSettings = dialog.findViewById<Button>(R.id.btn_notif_os_settings)
+        val keepAliveSwitch = dialog.findViewById<Switch>(R.id.switch_keep_alive)
+        val btnTest = dialog.findViewById<Button>(R.id.btn_notif_test)
+        val sitesList = dialog.findViewById<RecyclerView>(R.id.notif_sites_list)
+        val sitesEmpty = dialog.findViewById<TextView>(R.id.notif_sites_empty)
+        val btnClearAll = dialog.findViewById<Button>(R.id.btn_notif_clear_all)
+        val btnClose = dialog.findViewById<Button>(R.id.btn_notif_close)
+
+        btnOsSettings?.setOnClickListener { openAppNotificationSettings() }
+
+        keepAliveSwitch?.isChecked = notificationStore.isKeepAliveEnabled()
+        keepAliveSwitch?.setOnCheckedChangeListener { sw, isChecked -> onKeepAliveSwitch(sw, isChecked) }
+
+        btnTest?.setOnClickListener {
+            if (!WebNotificationHelper.osNotificationsEnabled(this)) {
+                toast("Enable notifications in Android Settings first")
+                return@setOnClickListener
+            }
+            val ok = WebNotificationHelper.postTestNotification(this, currentTabId)
+            toast(if (ok) "Test notification sent" else "Could not post notification")
+        }
+
+        btnClose?.setOnClickListener { dialog.dismiss() }
+
+        val adapter = NotificationSitesAdapter()
+        sitesList?.layoutManager = LinearLayoutManager(this)
+        sitesList?.adapter = adapter
+        btnClearAll?.setOnClickListener {
+            notificationStore.clearAll()
+            refreshNotificationSettingsDialog(osStatus, sitesList, sitesEmpty, btnClearAll, adapter)
+        }
+
+        fun refresh() =
+            refreshNotificationSettingsDialog(osStatus, sitesList, sitesEmpty, btnClearAll, adapter)
+
+        pendingNotifSettingsRefresh = { if (dialog.isShowing) refresh() }
+        dialog.setOnDismissListener { pendingNotifSettingsRefresh = null }
+        refresh()
+        dialog.show()
+    }
+
+    private fun onKeepAliveSwitch(sw: android.widget.CompoundButton, checked: Boolean) {
+        if (checked) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                sw.setOnCheckedChangeListener(null)
+                sw.isChecked = false
+                sw.setOnCheckedChangeListener { s, c -> onKeepAliveSwitch(s, c) }
+                pendingKeepAliveEnable = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_WEB_NOTIFY_OS)
+            } else {
+                notificationStore.setKeepAliveEnabled(true)
+                toast("Background keep-alive is on")
+            }
+        } else {
+            notificationStore.setKeepAliveEnabled(false)
+            KeepAliveService.stop(applicationContext)
+            toast("Background keep-alive is off")
+        }
+    }
+
+    private fun refreshNotificationSettingsDialog(
+        osStatus: TextView?,
+        sitesList: RecyclerView?,
+        sitesEmpty: TextView?,
+        btnClearAll: Button?,
+        adapter: NotificationSitesAdapter
+    ) {
+        val enabled = WebNotificationHelper.osNotificationsEnabled(this)
+        osStatus?.text = if (enabled) "Enabled — alerts can appear" else "Disabled in Android Settings"
+        val origins = notificationStore.getAllOrigins()
+        adapter.submit(origins) {
+            notificationStore.removeOrigin(it)
+            pendingNotifSettingsRefresh?.invoke()
+        }
+        adapter.onToggle = { origin, state ->
+            val next = if (state == NotificationPermissionStore.STATE_GRANTED) {
+                NotificationPermissionStore.STATE_DENIED
+            } else {
+                NotificationPermissionStore.STATE_GRANTED
+            }
+            notificationStore.setState(origin, next)
+            pendingNotifSettingsRefresh?.invoke()
+        }
+        adapter.onRemove = { origin ->
+            notificationStore.removeOrigin(origin)
+            pendingNotifSettingsRefresh?.invoke()
+        }
+        val empty = origins.isEmpty()
+        sitesEmpty?.visibility = if (empty) View.VISIBLE else View.GONE
+        sitesList?.visibility = if (empty) View.GONE else View.VISIBLE
+        btnClearAll?.isEnabled = !empty
+    }
+
+    private inner class NotificationSitesAdapter : RecyclerView.Adapter<NotificationSitesAdapter.Holder>() {
+        private val items = mutableListOf<Pair<String, String>>()
+        var onToggle: (String, String) -> Unit = { _, _ -> }
+        var onRemove: (String) -> Unit = { }
+
+        fun submit(list: List<Pair<String, String>>, onRemove: (String) -> Unit) {
+            items.clear()
+            items.addAll(list)
+            this.onRemove = onRemove
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
+            Holder(layoutInflater.inflate(R.layout.item_notification_site, parent, false))
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onBindViewHolder(holder: Holder, position: Int) = holder.bind(items[position])
+
+        inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+            private val origin: TextView = view.findViewById(R.id.notif_site_origin)
+            private val state: TextView = view.findViewById(R.id.notif_site_state)
+            private val toggle: Button = view.findViewById(R.id.notif_site_toggle)
+            private val remove: Button = view.findViewById(R.id.notif_site_remove)
+
+            fun bind(item: Pair<String, String>) {
+                origin.text = item.first
+                val granted = item.second == NotificationPermissionStore.STATE_GRANTED
+                state.text = if (granted) "Allowed" else "Blocked"
+                toggle.text = if (granted) "Block" else "Allow"
+                toggle.setOnClickListener { onToggle(item.first, item.second) }
+                remove.setOnClickListener { onRemove(item.first) }
+            }
+        }
+    }
+
+    private fun handlePendingKeepAliveResult(granted: Boolean) {
+        if (!pendingKeepAliveEnable) return
+        pendingKeepAliveEnable = false
+        if (granted) {
+            notificationStore.setKeepAliveEnabled(true)
+            toast("Background keep-alive is on")
+        } else {
+            toast("Notifications permission is required for keep-alive")
+        }
+        pendingNotifSettingsRefresh?.invoke()
     }
 
     private inner class Client(private val tabId: String) : WebViewClient() {
@@ -1129,8 +1547,12 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageStarted(v: WebView?, u: String?, f: Bitmap?) {
             val id = tabId
-            if (u != null) tabUrls[id] = u
+            if (u != null) {
+                tabUrls[id] = u
+                updateTabOrigin(id, u)
+            }
             val isHttp = u != null && (u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true))
+            if (isHttp) injectNotificationPolyfill(v, id, u)
             // Only a real http(s) navigation clears an error card; data:/blob:/chrome-error:/about:blank do not.
             if (isHttp) clearErrorOverlay(id)
             val progress = v?.progress ?: 0
@@ -1145,7 +1567,11 @@ class MainActivity : AppCompatActivity() {
             val id = tabId
             // Idempotent: the script guards itself with window.__freellmDlHooked.
             try { v?.evaluateJavascript(DownloadScripts.injected(), null) } catch (_: Throwable) {}
-            if (u != null) tabUrls[id] = u
+            injectNotificationPolyfill(v, id, u)
+            if (u != null) {
+                tabUrls[id] = u
+                updateTabOrigin(id, u)
+            }
             progressBars[id]?.isVisible = false
             if (id == currentTabId) {
                 if (errorShown[id] == true) hideToolbarProgress()
@@ -1563,6 +1989,11 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {}
             }
         }
+        if (rc == PERMISSION_WEB_NOTIFY_OS) {
+            val granted = gr.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            handlePendingKeepAliveResult(granted)
+            onWebNotificationOsPermissionResult(granted)
+        }
     }
 
     /**
@@ -1681,6 +2112,15 @@ class MainActivity : AppCompatActivity() {
         isResumed = false
         finishFilePick(null)
         cancelRetry()
+        // Resolve any pending JS permission promises so pages do not hang forever.
+        try {
+            activePermissionPrompt = null
+            pendingNotifyRequests.values.flatten().forEach { (tabId, rid) ->
+                resolveJsPermission(tabId, rid, NotificationPermissionStore.STATE_DEFAULT)
+            }
+            pendingNotifyRequests.clear()
+            WebNotificationHelper.eventSink = null
+        } catch (_: Throwable) {}
         pendingAudioRequest?.let { try { it.deny() } catch (_: Throwable) {} }
         pendingAudioRequest = null
         pendingAfterPermission = null

@@ -533,3 +533,121 @@ pub extern "system" fn Java_com_freellmapi_multitab_RustCore_parseContentDisposi
         Ok(core::transfer::parse_content_disposition_filename(&raw).unwrap_or_default())
     })
 }
+
+/// Normalize an `http(s)` URL to its origin, or return `""` when invalid.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_normalizeOrigin(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let u = get_string(env, &url)?;
+        Ok(core::notify::normalize_origin(&u).unwrap_or_default())
+    })
+}
+
+/// Sanitize notification text and truncate to `max_chars` Unicode scalar values.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_sanitizeNotificationText(
+    mut env: JNIEnv,
+    _class: JClass,
+    text: JString,
+    max_chars: jint,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let raw = if text.is_null() {
+            String::new()
+        } else {
+            get_string(env, &text)?
+        };
+        let limit = if max_chars < 0 { 0 } else { max_chars as usize };
+        Ok(core::notify::sanitize_notification_text(&raw, limit))
+    })
+}
+
+/// Deterministic notification ID from origin + optional tag / fallback sequence.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_notificationIdFor(
+    mut env: JNIEnv,
+    _class: JClass,
+    origin: JString,
+    tag: JString,
+    fallback_seq: jint,
+) -> jint {
+    let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i32, String> {
+        let origin_s = get_string(&mut env, &origin)?;
+        let tag_s = optional_string(&mut env, &tag)?;
+        let seq = if fallback_seq < 0 {
+            0
+        } else {
+            fallback_seq as u64
+        };
+        Ok(core::notify::notification_id_for(
+            &origin_s,
+            tag_s.as_deref(),
+            seq,
+        ))
+    }));
+    match body {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
+            let _ = env.throw_new("java/lang/RuntimeException", e);
+            0
+        }
+        Err(payload) => {
+            let msg = format!("Rust panic: {}", panic_message(payload.as_ref()));
+            let _ = env.throw_new("java/lang/RuntimeException", msg);
+            0
+        }
+    }
+}
+
+/// Validate and sanitize a notification payload; returns `{"ok":...}` JSON.
+/// On rejection returns `{"ok":false,"error":"..."}`.
+#[no_mangle]
+pub extern "system" fn Java_com_freellmapi_multitab_RustCore_prepareNotificationPayload(
+    mut env: JNIEnv,
+    _class: JClass,
+    origin: JString,
+    permission_state: JString,
+    title: JString,
+    body: JString,
+    tag: JString,
+    fallback_seq: jint,
+) -> jstring {
+    string_result(&mut env, |env| {
+        let origin_s = get_string(env, &origin)?;
+        let state_s = get_string(env, &permission_state)?;
+        let title_s = if title.is_null() {
+            String::new()
+        } else {
+            get_string(env, &title)?
+        };
+        let body_s = if body.is_null() {
+            String::new()
+        } else {
+            get_string(env, &body)?
+        };
+        let tag_s = optional_string(env, &tag)?;
+        let seq = if fallback_seq < 0 {
+            0
+        } else {
+            fallback_seq as u64
+        };
+        let out = match core::notify::prepare_notification_payload(
+            &origin_s,
+            &state_s,
+            &title_s,
+            &body_s,
+            tag_s.as_deref(),
+            seq,
+        ) {
+            Ok(p) => {
+                json!({"ok": true, "notifId": p.notif_id, "origin": p.origin, "title": p.title, "body": p.body, "tag": p.tag})
+            }
+            Err(e) => json!({"ok": false, "error": e}),
+        };
+        Ok(out.to_string())
+    })
+}

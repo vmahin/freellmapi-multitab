@@ -8,3 +8,8 @@
 
 # Tab is built from JSON through org.json reflection-free getters; keep its fields/ctors.
 -keep class com.freellmapi.multitab.Tab { *; }
+
+# Website notification bridge. AndroidNotify's @JavascriptInterface methods are kept by
+# the generic rule above; the receiver and service are resolved by name from the manifest.
+-keep class com.freellmapi.multitab.NotificationActionReceiver { *; }
+-keep class com.freellmapi.multitab.KeepAliveService { *; }
